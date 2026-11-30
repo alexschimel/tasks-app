@@ -671,7 +671,7 @@ function settings() {
       <h3><span>${esc(s.name || 'New space')}</span><button type="button" class="btn danger" data-remove="${i}">Remove</button></h3>
       <div class="row">
         <label class="field"><span>Name</span><input data-k="name" value="${esc(s.name)}" placeholder="Home"></label>
-        <label class="field"><span>Folder in repo</span><input data-k="root" value="${esc(s.root)}" placeholder="home"></label>
+        <label class="field"><span>Folder in repo</span><input data-k="root" value="${esc(s.root)}" placeholder="(repo root)"></label>
       </div>
       <div class="row">
         <label class="field"><span>GitHub owner</span><input data-k="owner" value="${esc(s.owner)}" placeholder="your-username" autocapitalize="off" autocorrect="off"></label>
@@ -703,7 +703,7 @@ function settings() {
         readInputs();
         const prev = draft.find((s) => s.type === 'github');
         const isFirst = !prev;
-        draft.push({ id: 's' + Date.now().toString(36), type: 'github', name: isFirst ? 'Home' : 'Work', owner: prev?.owner || '', repo: prev?.repo || 'tasks', branch: 'main', root: isFirst ? 'home' : 'work', token: prev?.token || '' });
+        draft.push({ id: 's' + Date.now().toString(36), type: 'github', name: isFirst ? 'Home' : 'Work', owner: prev?.owner || '', repo: isFirst ? 'tasks-home' : 'tasks-work', branch: 'main', root: '', token: prev?.token || '' });
         draw(); wire();
         return;
       }

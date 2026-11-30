@@ -1,0 +1,150 @@
+// GitHub storage backend. Uses only fetch + the GitHub REST API, so it runs in
+// a browser (no server needed) and in Node 18+.
+//
+// config: { owner, repo, branch, root, token }
+// "root" is the folder inside the repo that holds this space, e.g. "home".
+
+const API = 'https://api.github.com';
+
+export function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+export function b64decode(b64) {
+  const bin = atob(b64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export class ConflictError extends Error {
+  constructor(path) { super(`"${path}" was changed somewhere else`); this.path = path; this.conflict = true; }
+}
+
+const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+
+export class GitHubStore {
+  constructor(cfg) {
+    this.cfg = { branch: 'main', root: '', ...cfg };
+    this.root = (this.cfg.root || '').replace(/^\/+|\/+$/g, '');
+  }
+
+  full(path) { return this.root ? `${this.root}/${path}` : path; }
+  rel(full) { return this.root ? full.slice(this.root.length + 1) : full; }
+
+  async api(method, url, body) {
+    const res = await fetch(API + url, {
+      method,
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${this.cfg.token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.status === 204) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(`GitHub ${res.status}: ${data.message || res.statusText}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  get repoUrl() { return `/repos/${encodeURIComponent(this.cfg.owner)}/${encodeURIComponent(this.cfg.repo)}`; }
+
+  /** Check the token and repo; returns a short description. */
+  async test() {
+    const r = await this.api('GET', this.repoUrl);
+    if (!r.permissions?.push) throw new Error('The token can read this repository but not write to it.');
+    return `${r.full_name}${r.private ? ' (private)' : ' (PUBLIC, consider making it private)'}`;
+  }
+
+  /** Every file under the space root: [{ path, sha }]. Paths are relative to root. */
+  async listFiles() {
+    let tree;
+    try {
+      tree = await this.api('GET', `${this.repoUrl}/git/trees/${encodeURIComponent(this.cfg.branch)}?recursive=1`);
+    } catch (e) {
+      if (e.status === 409 || e.status === 404) return []; // empty repo or missing branch
+      throw e;
+    }
+    const prefix = this.root ? this.root + '/' : '';
+    return tree.tree
+      .filter((t) => t.type === 'blob' && t.path.startsWith(prefix))
+      .map((t) => ({ path: t.path.slice(prefix.length), sha: t.sha }));
+  }
+
+  async readFile(path, sha) {
+    if (sha) {
+      const blob = await this.api('GET', `${this.repoUrl}/git/blobs/${sha}`);
+      return b64decode(blob.content);
+    }
+    const f = await this.api('GET', `${this.repoUrl}/contents/${encPath(this.full(path))}?ref=${encodeURIComponent(this.cfg.branch)}`);
+    return b64decode(f.content);
+  }
+
+  /** Write one file. prevSha null means "create". Returns the new blob sha. */
+  async writeFile(path, text, prevSha, message) {
+    try {
+      const r = await this.api('PUT', `${this.repoUrl}/contents/${encPath(this.full(path))}`, {
+        message: message || `Update ${path}`,
+        content: b64encode(text),
+        branch: this.cfg.branch,
+        ...(prevSha ? { sha: prevSha } : {}),
+      });
+      return r.content.sha;
+    } catch (e) {
+      if (e.status === 409 || e.status === 422) throw new ConflictError(path);
+      throw e;
+    }
+  }
+
+  /**
+   * Apply several changes in one commit.
+   * changes: [{ path, text }] to write, [{ path, delete: true }] to remove,
+   *          [{ path, from }] to move an existing file (keeps its content).
+   * Returns { [path]: newSha } for written files.
+   */
+  async commit(changes, message) {
+    const ref = await this.api('GET', `${this.repoUrl}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`);
+    const head = await this.api('GET', `${this.repoUrl}/git/commits/${ref.object.sha}`);
+    const existing = new Map((await this.listFiles()).map((f) => [f.path, f.sha]));
+    const tree = [];
+    for (const c of changes) {
+      if (c.delete) {
+        if (existing.has(c.path)) tree.push({ path: this.full(c.path), mode: '100644', type: 'blob', sha: null });
+      } else if (c.from != null) {
+        const sha = existing.get(c.from);
+        if (!sha) continue;
+        tree.push({ path: this.full(c.path), mode: '100644', type: 'blob', sha });
+        tree.push({ path: this.full(c.from), mode: '100644', type: 'blob', sha: null });
+      } else {
+        tree.push({ path: this.full(c.path), mode: '100644', type: 'blob', content: c.text });
+      }
+    }
+    if (!tree.length) return {};
+    const newTree = await this.api('POST', `${this.repoUrl}/git/trees`, { base_tree: head.tree.sha, tree });
+    const commit = await this.api('POST', `${this.repoUrl}/git/commits`, { message, tree: newTree.sha, parents: [head.sha] });
+    try {
+      await this.api('PATCH', `${this.repoUrl}/git/refs/heads/${encodeURIComponent(this.cfg.branch)}`, { sha: commit.sha });
+    } catch (e) {
+      if (e.status === 422) throw new ConflictError(changes[0]?.path || '');
+      throw e;
+    }
+    const shas = {};
+    const written = new Set(changes.filter((c) => !c.delete).map((c) => this.full(c.path)));
+    for (const t of newTree.tree || []) if (written.has(t.path)) shas[this.rel(t.path)] = t.sha;
+    // The trees response is not recursive; fetch shas for nested paths.
+    if (Object.keys(shas).length < written.size) {
+      const after = await this.listFiles();
+      for (const f of after) if (written.has(this.full(f.path))) shas[f.path] = f.sha;
+    }
+    return shas;
+  }
+}

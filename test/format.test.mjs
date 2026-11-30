@@ -1,0 +1,88 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseFile, serializeFile } from '../core/format.js';
+import { parseQuickAdd } from '../core/quickadd.js';
+import { Workspace } from '../core/workspace.js';
+
+const sample = `---
+color: blue
+---
+
+# Groceries
+
+Notes about this project.
+
+- [ ] Buy milk !p1 @errands @shop due:2026-12-01
+  Semi-skimmed.
+
+  - a nested bullet
+      deeper
+- [x] Done thing
+- [ ] Email bob@example.com about it
+Some loose line
+
+## Weekend
+
+- [ ] Bake bread !p3
+`;
+
+test('parses tasks, sections, tokens and descriptions', () => {
+  const d = parseFile(sample);
+  assert.equal(d.frontMatter, 'color: blue');
+  assert.deepEqual(d.preamble, ['# Groceries', '', 'Notes about this project.']);
+  const [a, b, c] = d.sections[0].items;
+  assert.equal(a.title, 'Buy milk');
+  assert.equal(a.priority, 1);
+  assert.deepEqual(a.labels, ['errands', 'shop']);
+  assert.equal(a.due, '2026-12-01');
+  assert.equal(a.description, 'Semi-skimmed.\n\n- a nested bullet\n    deeper');
+  assert.equal(b.done, true);
+  assert.equal(c.title, 'Email bob@example.com about it');
+  assert.deepEqual(c.labels, []);
+  assert.equal(d.sections[0].items[3].text, 'Some loose line');
+  assert.equal(d.sections[1].name, 'Weekend');
+  assert.equal(d.sections[1].items[0].priority, 3);
+});
+
+test('round-trips without changing a well-formed file', () => {
+  const once = serializeFile(parseFile(sample));
+  assert.equal(serializeFile(parseFile(once)), once);
+  assert.equal(once, sample);
+});
+
+test('forgiving of messy hand edits', () => {
+  const d = parseFile('* [X] star bullet\r\n-  not a task\n\tTabbed line\n##   Spaced   \n');
+  assert.equal(d.sections[0].items[0].done, true);
+  assert.equal(d.sections[1].name, 'Spaced');
+});
+
+test('quick add', () => {
+  const now = new Date(2026, 10, 30); // Monday
+  assert.deepEqual(parseQuickAdd('Call mum tomorrow p1 @phone #Family', now),
+    { title: 'Call mum', priority: 1, labels: ['phone'], due: '2026-12-01', project: 'Family' });
+  assert.equal(parseQuickAdd('Gym friday', now).due, '2026-12-04');
+  assert.equal(parseQuickAdd('Read up on p100 values', now).priority, 4);
+});
+
+test('workspace with in-memory store', async () => {
+  const files = {};
+  const store = {
+    async listFiles() { return Object.keys(files).map((path) => ({ path, sha: files[path].length + ':' + path })); },
+    async readFile(p) { return files[p]; },
+    async writeFile(p, t) { files[p] = t; return t.length + ':' + p; },
+    async commit(ch) { for (const c of ch) { if (c.delete) delete files[c.path]; else if (c.from) { files[c.path] = files[c.from]; delete files[c.from]; } else files[c.path] = c.text; } return {}; },
+  };
+  const ws = new Workspace(store);
+  await ws.addProject('Home');
+  await ws.addProject('Garden', 'Home');
+  const t = await ws.addTask('Home/Garden', { title: 'Mow', priority: 2 }, 'Summer');
+  assert.match(files['Home/Garden/tasks.md'], /## Summer\n\n- \[ \] Mow !p2/);
+  await ws.updateTask('Home/Garden', t.id, { done: true });
+  assert.match(files['Home/Garden/tasks.md'], /- \[x\] Mow/);
+  await ws.moveTask('Home/Garden', t.id, 'Inbox');
+  assert.match(files['Inbox/tasks.md'], /Mow/);
+  await ws.moveProject('Home/Garden', 'Garden');
+  assert.ok(files['Garden/tasks.md']);
+  await ws.sync();
+  assert.deepEqual(ws.tree().map((n) => n.name), ['Garden', 'Home']);
+});

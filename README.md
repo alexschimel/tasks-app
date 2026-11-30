@@ -1,0 +1,82 @@
+# Tasks
+
+A small, installable to-do app (works on iPhone and desktop) that stores
+everything as plain Markdown files in your own GitHub repository. No server,
+no subscription.
+
+- Nested projects, sections, P1–P4 priorities (colour the checkbox), labels,
+  dates, and a Markdown description per task.
+- Inbox, Today and Upcoming views, plus one view per label.
+- Separate **spaces** (e.g. Home and Work), each pointing at its own repository
+  or folder. Switch at the top of the sidebar.
+- Quick add understands `p1`–`p4`, `@label`, `#Project`, `today`,
+  `tomorrow`, weekday names, `next week` and `2026-12-24`.
+- Works offline for reading (last synced copy); changes need a connection.
+
+## How your data is stored
+
+```
+home/                     <- one space (a folder, or a whole repo)
+  Inbox/tasks.md
+  Personal/tasks.md       <- project "Personal"
+  Personal/Home/tasks.md  <- sub-project "Personal / Home"
+```
+
+A `tasks.md` file:
+
+```markdown
+# Personal
+
+Optional notes about the project.
+
+- [ ] Renew passport !p1 @admin due:2026-12-01
+  The description is indented under the task.
+  It can hold any Markdown.
+- [x] Something already done
+
+## Someday
+
+- [ ] Learn to make sourdough
+```
+
+- A task is a top-level `- [ ]` (open) or `- [x]` (done) line.
+- `!p1`–`!p3` set priority (no tag means P4), `@word` is a label,
+  `due:YYYY-MM-DD` is a date.
+- `## Heading` starts a section. Other lines are left alone.
+- Projects are folders: create, rename or move folders by hand and the app
+  follows. Rename/move/delete in the app is one Git commit, so history keeps
+  everything.
+
+You can edit these files in GitHub's web editor, on a computer, or in any
+Markdown app. If the same file is edited in two places at once, the app
+refuses the stale save, reloads the file and asks you to try again, so
+nothing is silently overwritten.
+
+## Setup (about 10 minutes, once)
+
+1. **Data repository.** On GitHub create a **private** repository, e.g.
+   `tasks-home`. Create a second one, e.g. `tasks-work`, if you want work
+   fully separate (recommended: a future work assistant can then be given
+   access to work tasks only). Tick "Add a README" so the repo isn't empty.
+2. **Token.** GitHub → Settings → Developer settings → Personal access tokens
+   → *Fine-grained tokens* → Generate. Repository access: *Only select
+   repositories* (pick your task repos). Permissions → Repository →
+   **Contents: Read and write**. Set the expiry you're comfortable with.
+3. **Host the app.** Put this folder in a repository with GitHub Pages
+   enabled (Settings → Pages → Deploy from branch → `main` / root). The app
+   code holds no data or secrets, so this repo can be public (Pages on a
+   private repo needs a paid GitHub plan). Any static host works too.
+4. **Connect.** Open the app → Settings → *Add GitHub space*. Fill owner,
+   repository, folder (leave empty to use the repo root, or `home`/`work`
+   if you keep both spaces in one repo) and the token. Press *Test
+   connection*, then Save. Remove the Demo space when you're happy.
+5. **iPhone.** Open the app's URL in Safari → Share → *Add to Home Screen*.
+   Enter the settings once on the phone too (they're stored per device).
+
+## Code
+
+- `core/` — file format, quick-add parser, GitHub client and all task logic.
+  No browser-only code except `local.js`, so it can be reused by other tools
+  (for example a future assistant integration for the work space).
+- `app.js`, `index.html`, `styles.css` — the interface. No build step.
+- `npm test` — runs the format, workspace and fake-GitHub tests (Node 18+).

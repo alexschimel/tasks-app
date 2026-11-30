@@ -1,0 +1,186 @@
+// Markdown task-file format: parse and serialize.
+// Pure functions, no browser APIs, so the same module can be reused later
+// by a Node tool (for example an MCP server for the work space).
+//
+// A project file (tasks.md) looks like this:
+//
+//   # Groceries
+//
+//   Optional notes about the project.
+//
+//   - [ ] Buy milk !p1 @errands due:2026-12-01
+//     Description lines are indented by two spaces.
+//   - [x] A finished task
+//
+//   ## Weekend
+//
+//   - [ ] Another task @shop
+//
+// Rules:
+//   - Top-level "- [ ]" / "- [x]" lines are tasks ("*" bullets work too).
+//   - Indented lines right under a task are its description (kept verbatim).
+//   - "## Heading" starts a section. Anything else is kept as-is.
+//   - Tokens in the task line: !p1..!p4 priority, @label, due:YYYY-MM-DD.
+
+const TASK_RE = /^[-*+] \[( |x|X)\]\s?(.*)$/;
+const SECTION_RE = /^##\s+(.+?)\s*#*\s*$/;
+const PRIORITY_RE = /(^|\s)!p([1-4])(?=\s|$)/i;
+const LABEL_RE = /(^|\s)@([^\s@]+)/g;
+const DUE_RE = /(^|\s)due:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
+
+let nextId = 1;
+export const newId = () => 't' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
+
+/** Parse the text of one task line (after the checkbox). */
+export function parseTaskLine(text) {
+  let rest = ' ' + text + ' ';
+  let priority = 4;
+  let due = null;
+  const labels = [];
+  const p = rest.match(PRIORITY_RE);
+  if (p) { priority = Number(p[2]); rest = rest.replace(PRIORITY_RE, '$1'); }
+  const d = rest.match(DUE_RE);
+  if (d) { due = d[2]; rest = rest.replace(DUE_RE, '$1'); }
+  rest = rest.replace(LABEL_RE, (_, pre, name) => { if (!labels.includes(name)) labels.push(name); return pre; });
+  const title = rest.replace(/\s+/g, ' ').trim();
+  return { title, priority, labels, due };
+}
+
+export function makeTask(fields = {}) {
+  return {
+    kind: 'task',
+    id: newId(),
+    done: false,
+    title: '',
+    priority: 4,
+    labels: [],
+    due: null,
+    description: '',
+    ...fields,
+  };
+}
+
+/** Parse a whole tasks.md file into a model. Never throws. */
+export function parseFile(text = '') {
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const doc = { frontMatter: null, preamble: [], sections: [{ name: null, items: [] }] };
+  let i = 0;
+
+  // Optional YAML front matter, kept verbatim.
+  if (lines[0] === '---') {
+    const end = lines.indexOf('---', 1);
+    if (end > 0) { doc.frontMatter = lines.slice(1, end).join('\n'); i = end + 1; }
+  }
+
+  let section = doc.sections[0];
+  let inPreamble = true;
+  let task = null;     // task currently collecting description lines
+  let pendingBlank = 0; // blank lines seen inside a description
+
+  const finishTask = () => {
+    if (task) {
+      const ind = task._desc.filter((l) => l.trim()).map((l) => l.match(/^\s*/)[0].length);
+      const cut = ind.length ? Math.min(...ind) : 0;
+      task.description = task._desc.map((l) => l.slice(cut)).join('\n').replace(/\s+$/, '');
+      delete task._desc;
+    }
+    task = null; pendingBlank = 0;
+  };
+
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    const indented = /^(\t| {2,})\S/.test(line);
+    const blank = line.trim() === '';
+
+    if (task && indented) {
+      for (; pendingBlank > 0; pendingBlank--) task._desc.push('');
+      task._desc.push(line.replace(/\t/g, '  '));
+      continue;
+    }
+    if (task && blank) { pendingBlank++; continue; }
+    finishTask();
+
+    const t = line.match(TASK_RE);
+    if (t) {
+      inPreamble = false;
+      task = makeTask({ done: t[1] !== ' ', ...parseTaskLine(t[2]) });
+      task._desc = [];
+      section.items.push(task);
+      continue;
+    }
+    const s = line.match(SECTION_RE);
+    if (s) {
+      inPreamble = false;
+      section = { name: s[1], items: [] };
+      doc.sections.push(section);
+      continue;
+    }
+    if (inPreamble) { doc.preamble.push(line); continue; }
+    if (!blank) section.items.push({ kind: 'raw', id: newId(), text: line });
+  }
+  finishTask();
+  while (doc.preamble.length && doc.preamble[doc.preamble.length - 1].trim() === '') doc.preamble.pop();
+  while (doc.preamble.length && doc.preamble[0].trim() === '') doc.preamble.shift();
+  return doc;
+}
+
+export function formatTaskLine(task) {
+  const parts = [task.title.replace(/\s*\n\s*/g, ' ').trim() || 'Untitled'];
+  if (task.priority && task.priority < 4) parts.push('!p' + task.priority);
+  for (const l of task.labels || []) parts.push('@' + l.replace(/[\s@]+/g, '-'));
+  if (task.due) parts.push('due:' + task.due);
+  return `- [${task.done ? 'x' : ' '}] ${parts.join(' ')}`;
+}
+
+/** Serialize a model back to Markdown. */
+export function serializeFile(doc) {
+  const out = [];
+  if (doc.frontMatter != null) out.push('---', doc.frontMatter, '---', '');
+  if (doc.preamble.length) out.push(...doc.preamble, '');
+  const writeItems = (items) => {
+    for (const it of items) {
+      if (it.kind === 'raw') { out.push(it.text); continue; }
+      out.push(formatTaskLine(it));
+      if (it.description && it.description.trim()) {
+        for (const l of it.description.replace(/\s+$/, '').split('\n')) out.push(l.trim() === '' ? '' : '  ' + l);
+      }
+    }
+  };
+  doc.sections.forEach((s, idx) => {
+    if (idx === 0) {
+      if (s.items.length) { writeItems(s.items); out.push(''); }
+      return;
+    }
+    out.push('## ' + s.name, '');
+    if (s.items.length) { writeItems(s.items); out.push(''); }
+  });
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out.join('\n') + '\n';
+}
+
+/** A fresh file for a new project. */
+export function newProjectFile(name) {
+  return `# ${name}\n`;
+}
+
+/** All tasks in a doc, with their section name. */
+export function allTasks(doc) {
+  const res = [];
+  for (const s of doc.sections) for (const it of s.items) if (it.kind === 'task') res.push({ task: it, section: s });
+  return res;
+}
+
+export function findTask(doc, id) {
+  for (const s of doc.sections) {
+    const idx = s.items.findIndex((it) => it.id === id);
+    if (idx >= 0) return { section: s, index: idx, task: s.items[idx] };
+  }
+  return null;
+}
+
+/** Sort key used by views: priority first, then due date. */
+export function compareTasks(a, b) {
+  if (a.priority !== b.priority) return a.priority - b.priority;
+  if (a.due && b.due) return a.due < b.due ? -1 : a.due > b.due ? 1 : 0;
+  return a.due ? -1 : b.due ? 1 : 0;
+}

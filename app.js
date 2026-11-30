@@ -479,6 +479,8 @@ function closeSheet() {
   sheet.layers.forEach((l) => l.remove());
   sheet.layers = [];
   sheet.id = null;
+  sheet.draft = null;
+  sheet.target = null;
   if (host.open) host.close();
 }
 host.addEventListener('cancel', (e) => { e.preventDefault(); popLayer(); });
@@ -500,6 +502,17 @@ function locationLabel(project, sectionName) {
 
 function openTask(id) {
   sheet.id = id;
+  sheet.draft = null;
+  sheet.target = {
+    current: () => ws.locate(sheet.id),
+    update: (changes) => { const h = ws.locate(sheet.id); if (h) write(() => ws.updateTask(h.project, h.task.id, changes)); },
+    move: (project, section, path) => {
+      const h = ws.locate(sheet.id);
+      if (!h) return;
+      write(() => ws.moveTask(h.project, h.task.id, project, section));
+      toast(`Moved to ${path}`);
+    },
+  };
   sheet.layers.forEach((l) => l.remove());
   sheet.layers = [];
   const el = pushLayer('', { cls: 'task-sheet' });
@@ -612,14 +625,14 @@ function editText(el, focus) {
 }
 
 function priorityMenu(anchor) {
-  const hit = ws.locate(sheet.id);
+  const hit = sheet.target?.current();
   if (!hit) return;
   const { task, project } = hit;
   showMenu(anchor, [1, 2, 3, 4].map((p) => ({
     label: `Priority ${p}`,
     icon: `<span style="color:var(--p${p})">${p < 4 ? I.flagFill : I.flag}</span>`,
     checked: task.priority === p,
-    action: () => { if (task.priority !== p) write(() => ws.updateTask(project, task.id, { priority: p })); },
+    action: () => { if (task.priority !== p) sheet.target.update({ priority: p }); },
   })), { align: 'left', large: true });
 }
 
@@ -646,7 +659,7 @@ function parseDateText(text, now = new Date()) {
 }
 
 function datePicker() {
-  const hit = ws.locate(sheet.id);
+  const hit = sheet.target?.current();
   if (!hit) return;
   const { task, project } = hit;
   let chosen = task.due;
@@ -694,7 +707,7 @@ function datePicker() {
   };
   const save = (iso) => {
     popLayer();
-    if ((iso || null) !== (task.due || null)) write(() => ws.updateTask(project, task.id, { due: iso || null }));
+    if ((iso || null) !== (task.due || null)) sheet.target.update({ due: iso || null });
   };
   drawCal();
   input.addEventListener('input', () => {
@@ -722,7 +735,7 @@ function datePicker() {
 }
 
 function labelPicker() {
-  const hit = ws.locate(sheet.id);
+  const hit = sheet.target?.current();
   if (!hit) return;
   const { task, project } = hit;
   const selected = new Set(task.labels);
@@ -760,13 +773,13 @@ function labelPicker() {
     if (s === 'ok') {
       const labels = known.filter((l) => selected.has(l));
       popLayer();
-      if (labels.join('\n') !== task.labels.join('\n')) write(() => ws.updateTask(project, task.id, { labels }));
+      if (labels.join('\n') !== task.labels.join('\n')) sheet.target.update({ labels });
     }
   };
 }
 
 function movePicker() {
-  const hit = ws.locate(sheet.id);
+  const hit = sheet.target?.current();
   if (!hit) return;
   const { task, project, section } = hit;
   const targets = [];
@@ -800,8 +813,7 @@ function movePicker() {
       const x = targets[Number(b.dataset.i)];
       popLayer();
       if (x.project === project && (x.section || null) === (section.name || null)) return;
-      write(() => ws.moveTask(project, task.id, x.project, x.section));
-      toast(`Moved to ${x.path}`);
+      sheet.target.move(x.project, x.section, x.path);
       return;
     }
     if (e.target.closest('[data-s="close"]')) popLayer();
@@ -832,47 +844,123 @@ function submitInline(form) {
   write(() => ws.addTask(target, { title: parsed.title, priority: parsed.priority, labels: parsed.labels, due: parsed.due }, section));
 }
 
+// ---------------------------------------------------------------- add task sheet
+// Same look as the task sheet. Nothing is saved until you press ✓ or Enter.
+// Typed shortcuts (p1, @label, #Project, dates) apply live; a choice made in a
+// picker wins over a typed shortcut for that field.
 function quickAdd() {
   const v = state.view;
-  const defProject = v.type === 'project' ? v.path : INBOX;
-  openDialog(`<form class="dlg">
-    <div class="dlg-head"><h2>Add task</h2><button type="button" class="icon" data-act="close" aria-label="Close">${I.close}</button></div>
-    <div class="dlg-body">
-      <input class="title-input" name="q" placeholder="e.g. Call mum tomorrow p1 @phone" autocomplete="off" enterkeyhint="done">
-      <div class="chips"></div>
-      <label class="field"><span>Description</span><textarea name="description" style="min-height:60px" placeholder="Optional"></textarea></label>
-      <div class="row">
-        <label class="field"><span>Project</span><select name="project">${projectOptions(defProject)}</select></label>
-        <label class="field"><span>Section</span><select name="section">${sectionOptions(defProject, '')}</select></label>
+  const t = today();
+  const base = {
+    project: v.type === 'project' ? v.path : INBOX,
+    section: null,
+    priority: 4,
+    due: v.type === 'today' ? t : null,
+    labels: v.type === 'label' ? [v.name] : [],
+  };
+  sheet.layers.forEach((l) => l.remove());
+  sheet.layers = [];
+  sheet.id = null;
+  sheet.draft = { ...base, titleText: '', description: '', over: {}, base };
+  sheet.target = {
+    current: () => {
+      const e = draftEffective();
+      return { task: { id: 'draft', done: false, title: e.title, priority: e.priority, due: e.due, labels: e.labels, description: sheet.draft.description }, project: e.project, section: { name: e.section } };
+    },
+    update: (changes) => {
+      Object.assign(sheet.draft, changes);
+      for (const k of Object.keys(changes)) sheet.draft.over[k] = true;
+      drawDraftRows();
+    },
+    move: (project, section) => {
+      Object.assign(sheet.draft, { project, section });
+      sheet.draft.over.project = true;
+      drawDraftRows();
+    },
+  };
+  const el = pushLayer('', { cls: 'task-sheet add-sheet' });
+  el.dataset.mode = 'draft';
+  el.innerHTML = head('Add task', { right: 'ok' }) + `<div class="sheet-body">
+    <div class="card">
+      <div class="t-head task p4">
+        <span class="check" aria-hidden="true"></span>
+        <textarea class="t-title-input" rows="1" placeholder="e.g. Call mum tomorrow p1 @phone" enterkeyhint="done"></textarea>
       </div>
-      <div class="note">Shortcuts: <code>p1</code>–<code>p4</code> priority, <code>@label</code>, <code>#Project</code>, and <code>today</code>, <code>tomorrow</code>, <code>friday</code>, <code>next week</code> or <code>2026-12-24</code> for a date.</div>
+      <div class="t-desc-edit"><span class="prop-icon">${I.text}</span>
+        <textarea class="t-desc-input" rows="1" placeholder="Description"></textarea>
+      </div>
+      <div class="draft-rows"></div>
     </div>
-    <div class="dlg-foot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary" disabled>Add task</button></div>
-  </form>`);
-  const f = dlg.querySelector('form');
-  f.q.focus();
-  f.project.onchange = () => { f.section.innerHTML = sectionOptions(f.project.value, ''); };
-  f.q.oninput = () => {
-    const p = parseQuickAdd(f.q.value);
-    if (v.type === 'today' && !p.due) p.due = today();
-    f.querySelector('.chips').innerHTML = chipsFor(p);
-    f.querySelector('.btn.primary').disabled = !p.title;
-    const rp = resolveProject(p.project);
-    if (rp && f.project.value !== rp) { f.project.value = rp; f.section.innerHTML = sectionOptions(rp, ''); }
+  </div>`;
+  const title = el.querySelector('.t-title-input');
+  const desc = el.querySelector('.t-desc-input');
+  autosize(title); autosize(desc);
+  title.addEventListener('input', () => { sheet.draft.titleText = title.value; drawDraftRows(); });
+  title.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitDraft(); } });
+  desc.addEventListener('input', () => { sheet.draft.description = desc.value; });
+  el.onclick = (e) => {
+    const a = e.target.closest('[data-s]');
+    if (!a) return;
+    const s = a.dataset.s;
+    if (s === 'close') closeSheet();
+    else if (s === 'ok') submitDraft();
+    else if (s === 'date') datePicker();
+    else if (s === 'priority') priorityMenu(a);
+    else if (s === 'labels') labelPicker();
+    else if (s === 'move') movePicker();
   };
-  f.onclick = (e) => { if (e.target.closest('[data-act="close"]')) closeDialog(); };
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    const p = parseQuickAdd(f.q.value);
-    if (!p.title) return;
-    if (v.type === 'today' && !p.due) p.due = today();
-    const project = f.project.value;
-    const section = f.section.value || null;
-    const description = f.description.value.replace(/\s+$/, '');
-    closeDialog();
-    write(() => ws.addTask(project, { title: p.title, priority: p.priority, labels: p.labels, due: p.due, description }, section));
-    toast(`Added to ${projName(project)}`);
+  drawDraftRows();
+  title.focus();
+}
+
+function draftEffective() {
+  const d = sheet.draft;
+  const q = parseQuickAdd(d.titleText);
+  const typedProject = !d.over.project && q.project ? resolveProject(q.project) : null;
+  return {
+    title: q.title,
+    priority: d.over.priority || q.priority === 4 ? d.priority : q.priority,
+    due: d.over.due || !q.due ? d.due : q.due,
+    labels: d.over.labels ? d.labels : [...new Set([...d.labels, ...q.labels])],
+    project: typedProject || d.project,
+    section: typedProject ? null : d.section,
+    unknownProject: q.project && !typedProject && !d.over.project ? q.project : null,
   };
+}
+
+function drawDraftRows() {
+  const el = sheet.layers[0]?.firstElementChild;
+  if (!el || el.dataset.mode !== 'draft') return;
+  const e = draftEffective();
+  const t = today();
+  const dueCls = e.due ? (e.due < t ? 'overdue' : e.due === t ? 'today' : 'set') : '';
+  el.querySelector('.t-head').className = `t-head task p${e.priority}`;
+  el.querySelector('.draft-rows').innerHTML = `
+    <button type="button" class="prop" data-s="move"><span class="prop-icon">${e.project === INBOX ? I.inbox : I.folder}</span><span class="prop-text">${esc(locationLabel(e.project, e.section))}${e.unknownProject ? `<span class="prop-note">No project “${esc(e.unknownProject)}”</span>` : ''}</span></button>
+    <button type="button" class="prop" data-s="date"><span class="prop-icon due ${dueCls}">${I.cal}</span><span class="prop-text ${e.due ? '' : 'muted'}">${e.due ? esc(dueLabel(e.due)) : 'Date'}</span></button>
+    <button type="button" class="prop" data-s="priority"><span class="prop-icon" style="color:var(--p${e.priority})">${e.priority < 4 ? I.flagFill : I.flag}</span><span class="prop-text">Priority ${e.priority}</span></button>
+    <button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text ${e.labels.length ? 'label-list' : 'muted'}">${e.labels.length ? e.labels.map((l) => `<span class="chip">@${esc(l)}</span>`).join('') : 'Labels'}</span></button>`;
+  el.querySelector('[data-s="ok"]').disabled = !e.title;
+}
+
+function submitDraft() {
+  const d = sheet.draft;
+  if (!d) return;
+  const e = draftEffective();
+  if (!e.title) return;
+  const fields = { title: e.title, priority: e.priority, labels: e.labels, due: e.due, description: d.description.replace(/\s+$/, '') };
+  write(() => ws.addTask(e.project, fields, e.section));
+  toast(`Added to ${locationLabel(e.project, e.section)}`);
+  // Stay open for the next task, in the same place.
+  Object.assign(d, { ...d.base, project: e.project, section: e.section, titleText: '', description: '', over: {} });
+  const el = sheet.layers[0]?.firstElementChild;
+  if (!el) return;
+  const title = el.querySelector('.t-title-input');
+  const desc = el.querySelector('.t-desc-input');
+  title.value = ''; desc.value = '';
+  title.style.height = 'auto'; desc.style.height = 'auto';
+  drawDraftRows();
+  title.focus();
 }
 
 // ---------------------------------------------------------------- project actions
@@ -1120,7 +1208,7 @@ $('#doneBtn').onclick = toggleShowDone;
 $('#viewMenuBtn').onclick = (e) => viewMenu(e.currentTarget);
 
 document.addEventListener('keydown', (e) => {
-  if (dlg.open || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (dlg.open || host.open || e.metaKey || e.ctrlKey || e.altKey) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
   if (e.key === 'q' || e.key === 'a') { e.preventDefault(); quickAdd(); }
 });

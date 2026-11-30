@@ -79,4 +79,6 @@ nothing is silently overwritten.
   No browser-only code except `local.js`, so it can be reused by other tools
   (for example a future assistant integration for the work space).
 - `app.js`, `index.html`, `styles.css` — the interface. No build step.
+- `mcp/` — an MCP server (Cloudflare Worker) so an OpenAI dot or ChatGPT can
+  manage the work space. Setup in [mcp/README.md](mcp/README.md).
 - `npm test` — runs the format, workspace and fake-GitHub tests (Node 18+).

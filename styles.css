@@ -489,3 +489,5 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); }
 .popmenu .mi-check svg { stroke-width: 2.4; }
 .popmenu.large { min-width: 230px; padding: 6px; }
 .popmenu.large button { padding: 12px 12px; font-size: 16px; gap: 14px; }
+
+.secret { -webkit-text-security: disc; text-security: disc; font-family: monospace; }

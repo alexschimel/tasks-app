@@ -984,7 +984,7 @@ function settings() {
     : `<div class="space-card" data-i="${i}">
       <h3><span>${esc(s.name || 'New space')}</span><button type="button" class="btn danger" data-remove="${i}">Remove</button></h3>
       <div class="row">
-        <label class="field"><span>Name</span><input data-k="name" value="${esc(s.name)}" placeholder="Home"></label>
+        <label class="field"><span>Name</span><input data-k="label" value="${esc(s.name)}" placeholder="Home"></label>
         <label class="field"><span>Folder in repo</span><input data-k="root" value="${esc(s.root)}" placeholder="(repo root)"></label>
       </div>
       <div class="row">
@@ -992,7 +992,7 @@ function settings() {
         <label class="field"><span>Repository</span><input data-k="repo" value="${esc(s.repo)}" placeholder="tasks" autocapitalize="off" autocorrect="off"></label>
         <label class="field" style="max-width:120px"><span>Branch</span><input data-k="branch" value="${esc(s.branch || 'main')}" autocapitalize="off"></label>
       </div>
-      <label class="field"><span>Access token</span><input data-k="token" type="password" value="${esc(s.token)}" placeholder="github_pat_…" autocomplete="off"><small>Fine-grained token with <b>Contents: read and write</b> on this repository only. It stays on this device.</small></label>
+      <label class="field"><span>Access token</span><input data-k="token" class="secret" type="text" value="${esc(s.token)}" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><small>Fine-grained token with <b>Contents: read and write</b> on this repository only. It stays on this device.</small></label>
       <button type="button" class="btn" data-test="${i}">Test connection</button> <span class="test-result" style="font-size:13px"></span>
     </div>`;
   const draw = () => openDialog(`<form class="dlg">
@@ -1006,7 +1006,7 @@ function settings() {
   </form>`);
   const readInputs = () => dlg.querySelectorAll('.space-card[data-i]').forEach((c) => {
     const s = draft[Number(c.dataset.i)];
-    c.querySelectorAll('[data-k]').forEach((inp) => { s[inp.dataset.k] = inp.value.trim(); });
+    c.querySelectorAll('[data-k]').forEach((inp) => { s[inp.dataset.k === 'label' ? 'name' : inp.dataset.k] = inp.value.trim(); });
   });
   const wire = () => {
     const f = dlg.querySelector('form');
@@ -1128,7 +1128,36 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync({ quiet: true }); });
 setInterval(() => { if (document.visibilityState === 'visible') sync({ quiet: true }); }, 120000);
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Safari (especially the Mac web app) treats text fields as autofill targets and
+// may ask for the keychain. Mark every field in the app as "not a form to fill".
+function noAutofill(root) {
+  root.querySelectorAll?.('form, input, textarea').forEach((el) => {
+    if (el.dataset.noAutofill) return;
+    el.dataset.noAutofill = '1';
+    el.setAttribute('autocomplete', 'off');
+    el.setAttribute('data-form-type', 'other');
+    el.setAttribute('data-lpignore', 'true');
+    el.setAttribute('data-1p-ignore', '');
+  });
+}
+new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) noAutofill(n.parentNode || n); })
+  .observe(document.body, { childList: true, subtree: true });
+noAutofill(document);
+
+// Keep installed copies up to date: check for a new version whenever the app
+// comes back to the foreground, and reload once the new version takes over.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 
 render();
 sync({ quiet: true }).then(() => {

@@ -31,6 +31,16 @@ const I = {
   folder: svg('<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>'),
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
   done: svg('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'),
+  flagFill: svg('<path d="M5 21V4h11l-2 4 2 4H5" fill="currentColor"/>'),
+  text: svg('<path d="M4 6h16M4 10h16M4 14h16M4 18h10"/>'),
+  moveTo: svg('<path d="M4 6h10M4 12h7M4 18h7M15 13l4 4-4 4M19 17h-6"/>'),
+  search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
+  section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
+  sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
+  couch: svg('<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v4H3zM5 17v2M19 17v2"/>'),
+  nextWeek: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 12h8M13 9l3 3-3 3"/>'),
+  noDate: svg('<circle cx="12" cy="12" r="8.5"/><path d="m6 18 12-12"/>'),
+  left: svg('<path d="m15 6-6 6 6 6"/>'),
 };
 const today = () => isoDate(new Date());
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return isoDate(new Date(y, m - 1, d + n)); };
@@ -155,13 +165,18 @@ function toast(msg, action) {
   toastTimer = setTimeout(() => el.classList.remove('show'), action ? 5000 : 3500);
 }
 
-function showMenu(anchor, items) {
+function showMenu(anchor, items, { align = 'right', large = false } = {}) {
   const m = $('#menu');
-  m.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon || ''}${esc(it.label)}</button>`).join('');
+  // Menus must live inside an open modal dialog to appear above it.
+  const topDialog = [...document.querySelectorAll('dialog[open]')].pop();
+  (topDialog || document.body).appendChild(m);
+  m.classList.toggle('large', large);
+  m.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button type="button" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon || ''}<span class="mi-label">${esc(it.label)}</span>${it.checked ? `<span class="mi-check">${I.check}</span>` : ''}</button>`).join('');
   m.hidden = false;
   const r = anchor.getBoundingClientRect();
   const mw = m.offsetWidth, mh = m.offsetHeight;
-  m.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + 'px';
+  const x = align === 'left' ? r.left : r.right - mw;
+  m.style.left = Math.max(8, Math.min(x, innerWidth - mw - 8)) + 'px';
   m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
   m.onclick = (e) => {
     const b = e.target.closest('button[data-i]');
@@ -216,6 +231,7 @@ function render() {
   renderSidebar();
   renderMain();
   setSyncState();
+  refreshSheet();
 }
 
 function countOpen(project) {
@@ -422,6 +438,7 @@ async function deleteTask(id, project) {
   if (!hit) return;
   if (!(await confirmAsk({ title: 'Delete task?', text: `<b>${esc(hit.task.title)}</b> will be removed from its file.` }))) return;
   closeDialog();
+  if (sheet.id === id) closeSheet();
   write(() => ws.deleteTask(project, id));
 }
 
@@ -436,62 +453,359 @@ const projectOptions = (selected) => allProjectPaths().map((p) =>
 const sectionOptions = (project, selected) => ['', ...ws.doc(project).sections.slice(1).map((s) => s.name)].map((n) =>
   `<option value="${esc(n)}" ${n === (selected || '') ? 'selected' : ''}>${n ? esc(n) : '(No section)'}</option>`).join('');
 
+// ---------------------------------------------------------------- task sheet
+// A bottom sheet (centred card on wide screens) for one task. Every change is
+// saved as soon as it's made; pickers open as smaller sheets on top.
+const host = $('#sheetHost');
+const sheet = { id: null, layers: [] };
+
+function pushLayer(html, { cls = '' } = {}) {
+  const layer = document.createElement('div');
+  layer.className = 'sheet-layer';
+  layer.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+  layer.addEventListener('click', (e) => { if (e.target === layer) popLayer(); });
+  host.appendChild(layer);
+  sheet.layers.push(layer);
+  if (!host.open) host.showModal();
+  return layer.firstElementChild;
+}
+function popLayer() {
+  const layer = sheet.layers.pop();
+  if (layer) layer.remove();
+  if (!sheet.layers.length) closeSheet();
+}
+function closeSheet() {
+  hideMenu();
+  sheet.layers.forEach((l) => l.remove());
+  sheet.layers = [];
+  sheet.id = null;
+  if (host.open) host.close();
+}
+host.addEventListener('cancel', (e) => { e.preventDefault(); popLayer(); });
+
+const head = (title, { left = 'close', right = null } = {}) => `<div class="sheet-head">
+  <button type="button" class="round" data-s="${left}" aria-label="${left === 'close' ? 'Close' : 'Cancel'}">${I.close}</button>
+  <div class="sheet-title">${esc(title)}</div>
+  ${right === 'ok' ? `<button type="button" class="round ok" data-s="ok" aria-label="Done">${I.check}</button>`
+    : right === 'more' ? `<button type="button" class="round" data-s="more" aria-label="More options">${I.more}</button>` : '<span></span>'}
+</div>`;
+
+function linkify(text) {
+  return esc(text).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+}
+
+function locationLabel(project, sectionName) {
+  return projName(project) + (sectionName ? ` / ${sectionName}` : '');
+}
+
 function openTask(id) {
-  const hit = ws.locate(id);
+  sheet.id = id;
+  sheet.layers.forEach((l) => l.remove());
+  sheet.layers = [];
+  const el = pushLayer('', { cls: 'task-sheet' });
+  drawTask(el);
+}
+
+/** Redraw the open task sheet after a save or sync. */
+function refreshSheet() {
+  if (!sheet.id || !sheet.layers.length) return;
+  const el = sheet.layers[0].firstElementChild;
+  if (el.dataset.mode === 'edit') return; // don't clobber typing
+  if (!ws.locate(sheet.id)) { closeSheet(); return; }
+  drawTask(el);
+}
+
+function drawTask(el) {
+  const hit = ws.locate(sheet.id);
+  if (!hit) return closeSheet();
+  const { task, project, section } = hit;
+  el.dataset.mode = 'view';
+  const t = today();
+  const dueCls = task.due ? (task.due < t ? 'overdue' : task.due === t ? 'today' : 'set') : '';
+  el.innerHTML = head('', { right: 'more' }) + `<div class="sheet-body">
+    <div class="card">
+      <div class="t-head task p${task.priority} ${task.done ? 'done' : ''}">
+        <button type="button" class="check" data-s="toggle" aria-label="${task.done ? 'Reopen' : 'Complete'} task">${I.check}</button>
+        <div class="t-main" data-s="edit-title">
+          <div class="t-title">${esc(task.title)}</div>
+          ${task.description ? `<div class="t-desc">${linkify(task.description)}</div>` : ''}
+        </div>
+      </div>
+      <button type="button" class="prop" data-s="move"><span class="prop-icon">${I.folder}</span><span class="prop-text">${esc(locationLabel(project, section.name))}</span></button>
+      <button type="button" class="prop" data-s="date"><span class="prop-icon due ${dueCls}">${I.cal}</span><span class="prop-text ${task.due ? '' : 'muted'}">${task.due ? esc(dueLabel(task.due)) : 'Date'}</span></button>
+      <button type="button" class="prop" data-s="priority"><span class="prop-icon" style="color:var(--p${task.priority})">${task.priority < 4 ? I.flagFill : I.flag}</span><span class="prop-text">Priority ${task.priority}</span></button>
+      ${task.labels.length ? `<button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text label-list">${task.labels.map((l) => `<span class="chip">@${esc(l)}</span>`).join('')}</span></button>` : ''}
+      <div class="pills">
+        <button type="button" class="pill" data-s="edit-desc">${I.text}${task.description ? 'Edit description' : 'Description'}</button>
+        ${task.labels.length ? '' : `<button type="button" class="pill" data-s="labels">${I.tag}Labels</button>`}
+        <button type="button" class="pill" data-s="move">${I.moveTo}Move to…</button>
+      </div>
+    </div>
+  </div>`;
+  el.onclick = (e) => {
+    if (e.target.closest('a')) return;
+    const a = e.target.closest('[data-s]');
+    if (!a) return;
+    const s = a.dataset.s;
+    if (s === 'close') closeSheet();
+    else if (s === 'toggle') { write(() => ws.updateTask(project, task.id, { done: !task.done })); }
+    else if (s === 'edit-title') editText(el, 'title');
+    else if (s === 'edit-desc') editText(el, 'desc');
+    else if (s === 'date') datePicker();
+    else if (s === 'priority') priorityMenu(a);
+    else if (s === 'labels') labelPicker();
+    else if (s === 'move') movePicker();
+    else if (s === 'more') {
+      showMenu(a, [
+        { label: task.done ? 'Mark as not done' : 'Mark as done', icon: I.done, action: () => write(() => ws.updateTask(project, task.id, { done: !task.done })) },
+        { label: 'Move up', icon: I.up, action: () => write(() => ws.reorderTask(project, task.id, -1)) },
+        { label: 'Move down', icon: I.down, action: () => write(() => ws.reorderTask(project, task.id, 1)) },
+        '-',
+        { label: 'Delete task', icon: I.trash, danger: true, action: () => deleteTask(task.id, project) },
+      ]);
+    }
+  };
+}
+
+function autosize(ta) {
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+  ta.addEventListener('input', fit);
+  requestAnimationFrame(fit);
+}
+
+/** Title + description editor, opened by tapping the title or Description. */
+function editText(el, focus) {
+  const hit = ws.locate(sheet.id);
+  if (!hit) return;
+  const { task, project } = hit;
+  el.dataset.mode = 'edit';
+  el.innerHTML = head('Edit task', { left: 'cancel', right: 'ok' }) + `<div class="sheet-body">
+    <div class="card">
+      <div class="t-head task p${task.priority}">
+        <span class="check" aria-hidden="true"></span>
+        <textarea class="t-title-input" rows="1" placeholder="Task name" enterkeyhint="next">${esc(task.title)}</textarea>
+      </div>
+      <div class="t-desc-edit"><span class="prop-icon">${I.text}</span>
+        <textarea class="t-desc-input" rows="2" placeholder="Description">${esc(task.description)}</textarea>
+      </div>
+    </div>
+    <p class="sheet-hint">The description is saved as indented lines under the task in its Markdown file. Links, lists and line breaks are kept.</p>
+  </div>`;
+  const title = el.querySelector('.t-title-input');
+  const desc = el.querySelector('.t-desc-input');
+  autosize(title); autosize(desc);
+  title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); desc.focus(); } });
+  const target = focus === 'desc' ? desc : title;
+  target.focus();
+  target.setSelectionRange(target.value.length, target.value.length);
+  el.onclick = (e) => {
+    const s = e.target.closest('[data-s]')?.dataset.s;
+    if (s === 'cancel') drawTask(el);
+    if (s === 'ok') {
+      const changes = {
+        title: title.value.replace(/\s+/g, ' ').trim() || task.title,
+        description: desc.value.replace(/\s+$/, ''),
+      };
+      drawTask(el);
+      if (changes.title !== task.title || changes.description !== task.description) write(() => ws.updateTask(project, task.id, changes));
+    }
+  };
+}
+
+function priorityMenu(anchor) {
+  const hit = ws.locate(sheet.id);
+  if (!hit) return;
+  const { task, project } = hit;
+  showMenu(anchor, [1, 2, 3, 4].map((p) => ({
+    label: `Priority ${p}`,
+    icon: `<span style="color:var(--p${p})">${p < 4 ? I.flagFill : I.flag}</span>`,
+    checked: task.priority === p,
+    action: () => { if (task.priority !== p) write(() => ws.updateTask(project, task.id, { priority: p })); },
+  })), { align: 'left', large: true });
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Understands what quick add does, plus "24 dec", "dec 24", "24/12". */
+function parseDateText(text, now = new Date()) {
+  const s = text.trim().toLowerCase();
+  if (!s) return null;
+  const q = parseQuickAdd(s, now);
+  if (q.due && !q.title) return q.due;
+  const pick = (d, m) => {
+    if (d < 1 || d > 31 || m < 0 || m > 11) return null;
+    let y = now.getFullYear();
+    const iso = isoDate(new Date(y, m, d));
+    return iso < isoDate(now) ? isoDate(new Date(y + 1, m, d)) : iso;
+  };
+  let m = s.match(/^(\d{1,2})\s*([a-z]{3})[a-z]*\.?$/);
+  if (m && MONTHS.includes(m[2])) return pick(Number(m[1]), MONTHS.indexOf(m[2]));
+  m = s.match(/^([a-z]{3})[a-z]*\.?\s*(\d{1,2})$/);
+  if (m && MONTHS.includes(m[1])) return pick(Number(m[2]), MONTHS.indexOf(m[1]));
+  m = s.match(/^(\d{1,2})[/.-](\d{1,2})$/);
+  if (m) return pick(Number(m[1]), Number(m[2]) - 1);
+  return null;
+}
+
+function datePicker() {
+  const hit = ws.locate(sheet.id);
+  if (!hit) return;
+  const { task, project } = hit;
+  let chosen = task.due;
+  const t = today();
+  const now = new Date();
+  const dow = now.getDay();
+  const weekend = addDays(t, dow === 6 ? 7 : 6 - dow);
+  const nextWeek = addDays(t, ((8 - dow) % 7) || 7);
+  const wd = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short' }); };
+  const quick = [
+    ['today', 'Today', t, I.today],
+    ['tomorrow', 'Tomorrow', addDays(t, 1), I.sun],
+    ['weekend', 'This weekend', weekend, I.couch],
+    ['nextweek', 'Next week', nextWeek, I.nextWeek],
+  ];
+  let month = (chosen || t).slice(0, 7);
+  const el = pushLayer(head('Date', { right: 'ok' }) + `<div class="sheet-body">
+      <input class="date-text" placeholder="Type a date, e.g. friday or 24 dec" autocomplete="off" enterkeyhint="done">
+      <div class="date-preview"></div>
+      <div class="list">
+        ${quick.map(([k, label, iso, icon]) => `<button type="button" class="list-item" data-q="${iso}"><span class="li-icon q-${k}">${icon}</span><span class="li-text">${label}</span><span class="li-aside">${wd(iso)}</span></button>`).join('')}
+        <button type="button" class="list-item" data-q=""><span class="li-icon">${I.noDate}</span><span class="li-text">No date</span></button>
+      </div>
+      <div class="cal"></div>
+    </div>`, { cls: 'picker' });
+  const input = el.querySelector('.date-text');
+  const preview = el.querySelector('.date-preview');
+  const cal = el.querySelector('.cal');
+  const drawCal = () => {
+    const [y, m] = month.split('-').map(Number);
+    const first = new Date(y, m - 1, 1);
+    const offset = (first.getDay() + 6) % 7; // Monday first
+    const days = new Date(y, m, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < offset; i++) cells.push('<span></span>');
+    for (let d = 1; d <= days; d++) {
+      const iso = isoDate(new Date(y, m - 1, d));
+      cells.push(`<button type="button" data-day="${iso}" class="${iso === chosen ? 'sel' : ''} ${iso === t ? 'now' : ''} ${iso < t ? 'past' : ''}">${d}</button>`);
+    }
+    cal.innerHTML = `<div class="cal-head"><button type="button" class="round sm" data-m="-1" aria-label="Previous month">${I.left}</button>
+      <span>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+      <button type="button" class="round sm" data-m="1" aria-label="Next month">${I.chev}</button></div>
+      <div class="cal-grid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="dow">${d}</span>`).join('')}${cells.join('')}</div>`;
+    preview.textContent = chosen ? `${dueLabel(chosen)} · ${new Date(...chosen.split('-').map((n, i) => Number(n) - (i === 1 ? 1 : 0))).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}` : 'No date';
+  };
+  const save = (iso) => {
+    popLayer();
+    if ((iso || null) !== (task.due || null)) write(() => ws.updateTask(project, task.id, { due: iso || null }));
+  };
+  drawCal();
+  input.addEventListener('input', () => {
+    const iso = parseDateText(input.value);
+    if (iso) { chosen = iso; month = iso.slice(0, 7); }
+    drawCal();
+    if (input.value.trim() && !iso) preview.textContent = 'Try "tomorrow", "friday", "next week" or "24 dec"';
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(chosen); } });
+  el.onclick = (e) => {
+    const q = e.target.closest('[data-q]');
+    if (q) return save(q.dataset.q);
+    const d = e.target.closest('[data-day]');
+    if (d) return save(d.dataset.day);
+    const mBtn = e.target.closest('[data-m]');
+    if (mBtn) {
+      const [y, m] = month.split('-').map(Number);
+      month = isoDate(new Date(y, m - 1 + Number(mBtn.dataset.m), 1)).slice(0, 7);
+      return drawCal();
+    }
+    const s = e.target.closest('[data-s]')?.dataset.s;
+    if (s === 'close') popLayer();
+    if (s === 'ok') save(chosen);
+  };
+}
+
+function labelPicker() {
+  const hit = ws.locate(sheet.id);
+  if (!hit) return;
+  const { task, project } = hit;
+  const selected = new Set(task.labels);
+  const known = [...new Set([...ws.labels(), ...task.labels])].sort((a, b) => a.localeCompare(b));
+  const el = pushLayer(head('Labels', { right: 'ok' }) + `<div class="sheet-body">
+      <div class="search">${I.search}<input placeholder="Search or create a label" autocomplete="off" autocapitalize="off" enterkeyhint="done"></div>
+      <div class="list labels"></div>
+    </div>`, { cls: 'picker tall' });
+  const input = el.querySelector('input');
+  const list = el.querySelector('.labels');
+  const clean = (s) => s.trim().replace(/^@+/, '').replace(/[\s@]+/g, '-');
+  const draw = () => {
+    const q = clean(input.value).toLowerCase();
+    const shown = known.filter((l) => !q || l.toLowerCase().includes(q));
+    const create = q && !known.some((l) => l.toLowerCase() === q) ? clean(input.value) : null;
+    list.innerHTML = (create ? `<button type="button" class="list-item" data-new="${esc(create)}"><span class="li-icon">${I.plus}</span><span class="li-text">Create “@${esc(create)}”</span></button>` : '')
+      + shown.map((l) => `<button type="button" class="list-item" data-l="${esc(l)}"><span class="li-icon">${I.tag}</span><span class="li-text">${esc(l)}</span><span class="box ${selected.has(l) ? 'on' : ''}">${I.check}</span></button>`).join('')
+      + (!shown.length && !create ? '<div class="list-empty">No labels yet. Type one above to create it.</div>' : '');
+  };
+  draw();
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const n = clean(input.value);
+    if (n) { if (!known.includes(n)) known.push(n); selected.add(n); input.value = ''; draw(); }
+  });
+  el.onclick = (e) => {
+    const nb = e.target.closest('[data-new]');
+    if (nb) { known.push(nb.dataset.new); known.sort((a, b) => a.localeCompare(b)); selected.add(nb.dataset.new); input.value = ''; return draw(); }
+    const lb = e.target.closest('[data-l]');
+    if (lb) { const l = lb.dataset.l; selected.has(l) ? selected.delete(l) : selected.add(l); return draw(); }
+    const s = e.target.closest('[data-s]')?.dataset.s;
+    if (s === 'close') popLayer();
+    if (s === 'ok') {
+      const labels = known.filter((l) => selected.has(l));
+      popLayer();
+      if (labels.join('\n') !== task.labels.join('\n')) write(() => ws.updateTask(project, task.id, { labels }));
+    }
+  };
+}
+
+function movePicker() {
+  const hit = ws.locate(sheet.id);
   if (!hit) return;
   const { task, project, section } = hit;
-  let priority = task.priority;
-  openDialog(`<form class="dlg">
-    <div class="dlg-head">
-      <button type="button" class="icon" data-act="up" title="Move up" aria-label="Move up">${I.up}</button>
-      <button type="button" class="icon" data-act="down" title="Move down" aria-label="Move down">${I.down}</button>
-      <h2></h2>
-      <button type="button" class="icon" data-act="close" aria-label="Close">${I.close}</button>
-    </div>
-    <div class="dlg-body">
-      <input class="title-input" name="title" value="${esc(task.title)}" aria-label="Task name" required>
-      <label class="field"><span>Description</span><textarea name="description" placeholder="Notes, links, checklists… (Markdown)">${esc(task.description)}</textarea></label>
-      <div class="field"><span>Priority</span><div class="prio-pick">${[1, 2, 3, 4].map((p) => `<button type="button" data-p="${p}" class="${p === priority ? 'sel' : ''}">${I.flag}P${p}</button>`).join('')}</div></div>
-      <div class="row">
-        <label class="field"><span>Date</span><input type="date" name="due" value="${esc(task.due || '')}"></label>
-        <label class="field"><span>Labels</span><input name="labels" value="${esc(task.labels.join(', '))}" placeholder="e.g. errands, phone" list="labelList" autocomplete="off"></label>
-      </div>
-      <datalist id="labelList">${ws.labels().map((l) => `<option value="${esc(l)}">`).join('')}</datalist>
-      <div class="row">
-        <label class="field"><span>Project</span><select name="project">${projectOptions(project)}</select></label>
-        <label class="field"><span>Section</span><select name="section">${sectionOptions(project, section.name)}</select></label>
-      </div>
-      <label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="done" ${task.done ? 'checked' : ''} style="width:auto">Completed</label>
-    </div>
-    <div class="dlg-foot"><button type="button" class="btn danger" data-act="delete">Delete</button><span class="spacer"></span><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save</button></div>
-  </form>`);
-  const f = dlg.querySelector('form');
-  f.project.onchange = () => { f.section.innerHTML = sectionOptions(f.project.value, ''); };
-  f.onclick = (e) => {
-    const p = e.target.closest('[data-p]');
-    if (p) { priority = Number(p.dataset.p); f.querySelectorAll('[data-p]').forEach((b) => b.classList.toggle('sel', b === p)); }
-    const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'close') closeDialog();
-    if (act === 'delete') deleteTask(id, project);
-    if (act === 'up' || act === 'down') write(() => ws.reorderTask(project, id, act === 'up' ? -1 : 1));
+  const targets = [];
+  for (const p of allProjectPaths()) {
+    const depth = p === INBOX ? 0 : p.split('/').length - 1;
+    targets.push({ project: p, section: null, depth, label: projName(p), path: p === INBOX ? 'Inbox' : p.split('/').join(' / ') });
+    for (const s of ws.doc(p).sections.slice(1)) targets.push({ project: p, section: s.name, depth: depth + 1, label: s.name, path: (p === INBOX ? 'Inbox' : p.split('/').join(' / ')) + ' / ' + s.name });
+  }
+  const el = pushLayer(head('Move to…') + `<div class="sheet-body">
+      <div class="search">${I.search}<input placeholder="Search projects and sections" autocomplete="off" enterkeyhint="search"></div>
+      <div class="list moves"></div>
+    </div>`, { cls: 'picker tall' });
+  const input = el.querySelector('input');
+  const list = el.querySelector('.moves');
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const shown = targets.map((x, i) => ({ ...x, i })).filter((x) => !q || x.path.toLowerCase().includes(q));
+    list.innerHTML = shown.map((x) => {
+      const current = x.project === project && (x.section || null) === (section.name || null);
+      return `<button type="button" class="list-item ${x.section ? 'is-section' : ''}" data-i="${x.i}" style="padding-left:${14 + (q ? 0 : x.depth) * 18}px">
+        <span class="li-icon">${x.section ? I.section : x.project === INBOX ? I.inbox : I.folder}</span>
+        <span class="li-text">${esc(q ? x.path : x.label)}</span>
+        ${current ? `<span class="li-check">${I.check}</span>` : ''}</button>`;
+    }).join('') || '<div class="list-empty">No matching project</div>';
   };
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    const changes = {
-      title: f.title.value.trim() || task.title,
-      description: f.description.value.replace(/\s+$/, ''),
-      priority,
-      due: f.due.value || null,
-      labels: f.labels.value.split(/[,\s]+/).map((l) => l.replace(/^@/, '').trim()).filter(Boolean),
-      done: f.done.checked,
-    };
-    const toProject = f.project.value;
-    const toSection = f.section.value || null;
-    closeDialog();
-    write(async () => {
-      await ws.updateTask(project, id, changes);
-      if (toProject !== project || toSection !== (section.name || null)) await ws.moveTask(project, id, toProject, toSection);
-    });
+  draw();
+  input.addEventListener('input', draw);
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-i]');
+    if (b) {
+      const x = targets[Number(b.dataset.i)];
+      popLayer();
+      if (x.project === project && (x.section || null) === (section.name || null)) return;
+      write(() => ws.moveTask(project, task.id, x.project, x.section));
+      toast(`Moved to ${x.path}`);
+      return;
+    }
+    if (e.target.closest('[data-s="close"]')) popLayer();
   };
 }
 

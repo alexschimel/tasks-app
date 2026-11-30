@@ -1,6 +1,6 @@
 // Caches the app shell so it opens offline. Task data comes from GitHub
 // (never cached here); the app keeps its own last-synced copy.
-const VERSION = 'tasks-v3';
+const VERSION = 'tasks-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'core/format.js', 'core/quickadd.js', 'core/workspace.js', 'core/github.js', 'core/local.js',
   'icons/icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];

@@ -589,7 +589,6 @@ function editText(el, focus) {
         <textarea class="t-desc-input" rows="2" placeholder="Description">${esc(task.description)}</textarea>
       </div>
     </div>
-    <p class="sheet-hint">The description is saved as indented lines under the task in its Markdown file. Links, lists and line breaks are kept.</p>
   </div>`;
   const title = el.querySelector('.t-title-input');
   const desc = el.querySelector('.t-desc-input');

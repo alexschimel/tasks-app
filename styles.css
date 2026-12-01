@@ -513,3 +513,13 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); }
 .meta .label.follow, .meta .label.follow::before { color: var(--follow); }
 .chip.u1 { color: var(--u1); } .chip.u2 { color: var(--u2); } .chip.u3 { color: var(--u3); } .chip.u4 { color: var(--u4); }
 .chip.follow { color: var(--follow); }
+
+/* sync state */
+.sync-state.warn { color: var(--p2); }
+#syncBtn { position: relative; }
+#syncBtn[data-count]:not([data-count=""])::after {
+  content: attr(data-count);
+  position: absolute; top: 2px; right: 0;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--p2); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}

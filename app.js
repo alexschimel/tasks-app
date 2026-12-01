@@ -1,4 +1,4 @@
-import { Workspace, INBOX } from './core/workspace.js';
+import { Workspace, INBOX, isNetworkError } from './core/workspace.js';
 import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
 import { parseQuickAdd, isoDate } from './core/quickadd.js';
@@ -122,22 +122,36 @@ let syncing = false;
 let lastError = null;
 function setSyncState() {
   const el = $('#syncState');
+  const n = ws.pending.length;
+  const waiting = `${n} change${n === 1 ? '' : 's'} to sync`;
   el.classList.toggle('err', !!lastError);
-  el.textContent = lastError ? 'Not synced' : pending ? 'Saving…' : syncing ? 'Syncing…' : space().type === 'local' ? 'On this device' : 'Synced';
-  el.title = lastError || '';
-  $('#syncBtn').classList.toggle('spin', syncing || pending > 0);
+  el.classList.toggle('warn', !lastError && ws.offline);
+  el.textContent = lastError ? 'Sync problem' : ws.offline ? (n ? `Offline · ${waiting}` : 'Offline')
+    : n || pending ? 'Saving…' : syncing ? 'Syncing…' : space().type === 'local' ? 'On this device' : 'Synced';
+  el.title = lastError || (n ? `${waiting}. They are kept on this device and sent when you're back online.` : '');
+  const btn = $('#syncBtn');
+  btn.classList.toggle('spin', (syncing || pending > 0) && !ws.offline);
+  btn.dataset.count = n ? String(n) : '';
+  btn.title = n ? waiting : 'Sync now';
 }
 
 async function sync({ quiet = false } = {}) {
-  if (syncing || pending) return;
+  if (syncing) return;
   syncing = true; setSyncState();
   const target = ws;
   try {
     await target.sync();
     lastError = null;
+    if (target.offline && !quiet) toast("You're offline. Changes are kept on this device until you're back online.");
   } catch (e) {
-    lastError = e.message;
-    if (!quiet) toast(navigator.onLine ? e.message : "You're offline, showing the last synced copy");
+    if (isNetworkError(e)) {
+      target.offline = true;
+      lastError = null;
+      if (!quiet) toast("You're offline. Showing the last synced copy.");
+    } else {
+      lastError = e.message;
+      if (!quiet) toast(e.message);
+    }
   } finally {
     syncing = false;
     if (target === ws) render();
@@ -145,17 +159,19 @@ async function sync({ quiet = false } = {}) {
   }
 }
 
-let queue = Promise.resolve();
-/** Run a write; writes are serialized so file versions never race. */
+/**
+ * Run a change. The workspace applies it locally at once and queues it, so
+ * it works offline; saving to GitHub happens in the background.
+ */
 function write(fn) {
-  pending++; setSyncState();
-  const p = queue.then(fn).then(() => { lastError = null; }).catch((e) => {
+  pending++;
+  const p = (async () => fn())().then(() => { lastError = null; }).catch((e) => {
     console.error(e);
-    if (e.conflict) toast('That list changed on another device. I reloaded it, please try again.');
-    else toast(navigator.onLine ? e.message : "You're offline, the change wasn't saved");
+    lastError = e.conflict ? null : e.message;
+    toast(e.conflict ? 'That list kept changing on another device. Pull to sync and try again.' : e.message);
   }).finally(() => { pending--; render(); setSyncState(); });
-  queue = p;
   render();
+  setSyncState();
   return p;
 }
 
@@ -1117,6 +1133,8 @@ function settings() {
   const draw = () => openDialog(`<form class="dlg">
     <div class="dlg-head"><h2>Settings</h2><button type="button" class="icon" data-act="close" aria-label="Close">${I.close}</button></div>
     <div class="dlg-body">
+      ${ws.pending.length ? `<div class="note pending-note"><b>${ws.pending.length} change${ws.pending.length === 1 ? '' : 's'} in ${esc(space().name)} not synced yet.</b> They're kept on this device and sent when you're back online.${lastError ? ` Last error: ${esc(lastError)}` : ''}
+        <div style="margin-top:8px"><button type="button" class="btn danger" data-act="discard">Discard unsynced changes</button></div></div>` : ''}
       <div class="note">Each <b>space</b> (for example Home and Work) is a folder of Markdown files in a private GitHub repository. Projects are folders, each with a <code>tasks.md</code> file you can also edit by hand. Use separate repositories if you want work and home fully apart.</div>
       ${draft.map(card).join('')}
       <button type="button" class="btn" data-act="add">+ Add GitHub space</button>
@@ -1132,6 +1150,14 @@ function settings() {
     f.onclick = async (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'close') return closeDialog();
+      if (act === 'discard') {
+        const n = ws.pending.length;
+        if (!(await confirmAsk({ title: 'Discard unsynced changes?', text: `The ${n} change${n === 1 ? '' : 's'} not yet sent to GitHub will be lost.`, ok: 'Discard' }))) return settings();
+        ws.discardPending();
+        lastError = null;
+        render();
+        return settings();
+      }
       if (act === 'add') {
         readInputs();
         const prev = draft.find((s) => s.type === 'github');
@@ -1246,6 +1272,10 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync({ quiet: true }); });
 setInterval(() => { if (document.visibilityState === 'visible') sync({ quiet: true }); }, 120000);
+// Send queued changes as soon as the connection is back, and keep trying while some wait.
+window.addEventListener('online', () => sync({ quiet: true }));
+window.addEventListener('offline', () => { ws.offline = true; setSyncState(); });
+setInterval(() => { if (ws.pending.length && navigator.onLine && document.visibilityState === 'visible') sync({ quiet: true }); }, 30000);
 
 // Safari (especially the Mac web app) treats text fields as autofill targets and
 // may ask for the keychain. Mark every field in the app as "not a form to fill".

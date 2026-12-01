@@ -16,7 +16,9 @@ function fakeGitHub() {
     const c = sha('commit' + t + head + message + Math.random()); commits.set(c, { tree: t, parent: head }); head = c; return { c, t };
   };
   const json = (status, body) => new Response(body == null ? null : JSON.stringify(body), { status });
+  const ctl = { offline: false };
   globalThis.fetch = async (url, opts = {}) => {
+    if (ctl.offline) throw new TypeError('Failed to fetch');
     const u = new URL(url); const m = opts.method || 'GET'; const body = opts.body ? JSON.parse(opts.body) : null;
     const p = u.pathname.replace('/repos/me/tasks', '');
     assert.equal(opts.headers.Authorization, 'Bearer tok');
@@ -47,7 +49,7 @@ function fakeGitHub() {
     if (m === 'PATCH' && p.startsWith('/git/refs/heads/')) { head = body.sha; return json(200, {}); }
     return json(404, { message: 'Not Found ' + m + ' ' + p });
   };
-  return { files, read: (path) => blobs.get(files().get(path)) };
+  return { ctl, files, read: (path) => blobs.get(files().get(path)) };
 }
 
 test('GitHub store end to end with a space folder', async () => {
@@ -64,16 +66,61 @@ test('GitHub store end to end with a space folder', async () => {
   assert.equal(gh.read('home/Outside/Yard/tasks.md'), '# Yard\n\n## Summer\n\n- [ ] Mow\n');
   assert.ok(!gh.files().has('home/Garden/tasks.md'));
 
-  // A second device makes an edit; the first device's stale write must be refused, then succeed after sync.
+  // A second device makes an edit; our stale write is replayed on top of it, so both survive.
   const other = new Workspace(new GitHubStore({ owner: 'me', repo: 'tasks', token: 'tok', root: 'home' }));
   await other.sync();
   await other.addTask('Inbox', { title: 'From phone' });
-  await assert.rejects(ws.updateTask('Inbox', t.id, { done: true }), (e) => e.conflict);
-  const again = ws.everyTask().find((x) => x.task.title === 'Café ☕ run');
-  await ws.updateTask('Inbox', again.task.id, { done: true });
+  await ws.updateTask('Inbox', t.id, { done: true });
   assert.equal(gh.read('home/Inbox/tasks.md'), '# Inbox\n\n- [x] Café ☕ run !p1\n- [ ] From phone\n');
+  assert.equal(ws.pending.length, 0);
 
   await ws.deleteProject('Outside');
   await ws.sync();
   assert.deepEqual(ws.tree(), []);
+});
+
+test('offline edits are queued, survive a restart, and merge when back online', async () => {
+  const gh = fakeGitHub();
+  const cfg = { owner: 'me', repo: 'tasks', token: 'tok', root: 'work' };
+  const mem = new Map();
+  const cache = { get: (k) => mem.get(k) ?? null, set: (k, v) => mem.set(k, v) };
+  const ws = new Workspace(new GitHubStore(cfg), cache);
+  await ws.addTask('Inbox', { title: 'Email Sam' });
+  await ws.addTask('Inbox', { title: 'Book room', priority: 2 });
+
+  gh.ctl.offline = true;
+  const sam = ws.everyTask().find((x) => x.task.title === 'Email Sam');
+  await ws.updateTask('Inbox', sam.task.id, { done: true });
+  await ws.addTask('Projects', { title: 'Draft plan', urgency: 1 }, 'Next');
+  await ws.addProject('Hiring');
+  assert.equal(ws.offline, true);
+  assert.equal(ws.pending.length, 3);
+  assert.ok(ws.everyTask().find((x) => x.task.title === 'Email Sam').task.done, 'shown as done locally');
+  await assert.rejects(ws.deleteProject('Hiring'), /connection/);
+  await ws.sync(); // offline: no error, local copy kept
+  assert.equal(ws.pending.length, 3);
+
+  // Meanwhile another device edits the same file.
+  gh.ctl.offline = false;
+  const other = new Workspace(new GitHubStore(cfg));
+  await other.sync();
+  const room = other.everyTask().find((x) => x.task.title === 'Book room');
+  await other.updateTask('Inbox', room.task.id, { title: 'Book meeting room' });
+  await other.addTask('Inbox', { title: 'From the Dot' });
+
+  // The app is closed and reopened, still offline.
+  gh.ctl.offline = true;
+  const reopened = new Workspace(new GitHubStore(cfg), cache);
+  assert.equal(reopened.pending.length, 3);
+  assert.ok(reopened.everyTask().find((x) => x.task.title === 'Draft plan'));
+
+  // Back online: everything is merged.
+  gh.ctl.offline = false;
+  await reopened.sync();
+  assert.equal(reopened.pending.length, 0);
+  assert.equal(reopened.offline, false);
+  assert.equal(gh.read('work/Inbox/tasks.md'), '# Inbox\n\n- [x] Email Sam\n- [ ] Book meeting room !p2\n- [ ] From the Dot\n');
+  assert.equal(gh.read('work/Projects/tasks.md'), '# Projects\n\n## Next\n\n- [ ] Draft plan !u1\n');
+  assert.equal(gh.read('work/Hiring/tasks.md'), '# Hiring\n');
+  assert.deepEqual(reopened.tree().map((n) => n.name), ['Hiring', 'Projects']);
 });

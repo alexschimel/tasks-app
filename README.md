@@ -53,9 +53,19 @@ Optional notes about the project.
   everything.
 
 You can edit these files in GitHub's web editor, on a computer, or in any
-Markdown app. If the same file is edited in two places at once, the app
-refuses the stale save, reloads the file and asks you to try again, so
-nothing is silently overwritten.
+Markdown app. If the same file was changed somewhere else since the app
+last loaded it, the app fetches the latest version and reapplies your change
+on top, so nothing is silently overwritten.
+
+## Working offline
+
+Adding, editing, completing, moving and deleting tasks, sections and new
+projects all work without a connection. Changes are saved on the device
+(they survive closing the app) and sent to GitHub when you are back online,
+merged with anything changed elsewhere meanwhile. The sync button shows how
+many changes are waiting. Renaming, moving or deleting a whole project needs
+a connection. If a task was renamed on another device while you edited it
+offline, that offline edit can't be matched and is skipped.
 
 ## Setup (about 10 minutes, once)
 

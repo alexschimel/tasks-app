@@ -609,3 +609,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .nav-item.drop-target { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
 .drag-ghost.over-nav { width: 240px !important; padding-left: 10px !important; opacity: .92; }
 .drag-ghost.over-nav .meta, .drag-ghost.over-nav .desc { display: none; }
+
+/* Dragging projects in the sidebar */
+.nav-item.drag-src { opacity: .4; }
+.nav-item.drop-into { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.nav-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.nav-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.nav-ghost { position: fixed; z-index: 60; pointer-events: none; background: var(--panel); border-radius: 8px; box-shadow: var(--shadow, 0 8px 24px rgba(0,0,0,.25)); max-width: 260px; opacity: .95; }

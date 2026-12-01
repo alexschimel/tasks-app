@@ -4,7 +4,8 @@
 // projects), deleted or binned, made a subtask or a task again; sections added, renamed, deleted or binned
 // (they come back in their old place, with their description); project and
 // section descriptions; task and section order; projects created, renamed, moved, deleted or moved
-// to the Bin (whole folders, file by file); the Bin being emptied.
+// to the Bin (whole folders, file by file); the Bin being emptied; the
+// sidebar's project order (project-order.md).
 //
 // Agents label their commits "[agent:<name>] ...". Undoing one compares each
 // tasks.md before and after that commit, and reverses only those task
@@ -12,6 +13,7 @@
 // was changed again since, nothing is written and the undo is refused, so
 // later edits are never overwritten and no Git merge is ever needed.
 
+import { ORDER_FILE } from './order.js';
 import { parseFile, serializeFile, formatTaskLine, projectDescription, setProjectDescription, findTask } from './format.js';
 
 export const AGENT_RE = /^\[agent:([^\]]+)\]\s*/i;
@@ -238,7 +240,8 @@ export async function undoAgentChange(store, commit) {
   const info = await store.commitDetails(commit.sha);
   const head = await store.headSha();
   const files = info.files.filter((f) => isTasksFile(f.path));
-  if (!files.length) throw new UndoRefused('That change did not touch any task lists, so there is nothing to undo here.');
+  const orderFile = info.files.find((f) => f.path === ORDER_FILE);
+  if (!files.length && !orderFile) throw new UndoRefused('That change did not touch any task lists, so there is nothing to undo here.');
 
   const changes = [];
   const conflicts = [];
@@ -271,6 +274,16 @@ export async function undoAgentChange(store, commit) {
       conflicts.push(...r.conflicts.map((t) => `"${t}" in ${where}`));
       if (r.changed) changes.push({ path: f.path, text: r.text });
     }
+  }
+  // The sidebar's project order: put the old file back if nobody changed it since.
+  if (orderFile) {
+    const [b, a, c] = await Promise.all([
+      orderFile.status === 'added' ? null : store.readAt(ORDER_FILE, info.parent),
+      orderFile.status === 'removed' ? null : store.readAt(ORDER_FILE, commit.sha),
+      store.readAt(ORDER_FILE, head),
+    ]);
+    if (c === b) { /* already back */ } else if (c !== a) conflicts.push('the project order');
+    else changes.push(b == null ? { path: ORDER_FILE, delete: true } : { path: ORDER_FILE, text: b });
   }
   const paths = changes.map((c) => c.path);
   if (new Set(paths).size !== paths.length) conflicts.push('two projects that now share a folder');

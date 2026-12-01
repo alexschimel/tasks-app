@@ -1,8 +1,8 @@
 // Caches the app shell so it opens offline. Task data comes from GitHub
 // (never cached here); the app keeps its own last-synced copy.
-const VERSION = 'tasks-v20';
+const VERSION = 'tasks-v21';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
-  'core/format.js', 'core/quickadd.js', 'core/workspace.js', 'core/github.js', 'core/local.js', 'core/undo.js',
+  'core/format.js', 'core/quickadd.js', 'core/workspace.js', 'core/github.js', 'core/local.js', 'core/undo.js', 'core/order.js',
   'icons/icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

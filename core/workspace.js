@@ -11,6 +11,8 @@
 
 import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, sectionTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
 
+import { ORDER_FILE, parseOrder, orderChildren, serializeOrder, moveInOrder } from './order.js';
+
 export const TASKS_FILE = 'tasks.md';
 export const INBOX = 'Inbox';
 
@@ -187,6 +189,7 @@ export class Workspace {
     this.cache = cache;
     this.projects = new Map(); // path -> { sha, base (text on the server, or null), doc (local view) }
     this.folders = new Set();  // every folder path seen (projects may lack a file)
+    this.order = { sha: null, text: null }; // project-order.md (see order.js)
     this.pending = [];         // operations not yet saved to the store
     this.offline = false;      // the last attempt to save failed for lack of a connection
     this._flushing = null;
@@ -204,6 +207,7 @@ export class Workspace {
         // Older caches stored the file as "text".
         for (const [path, f] of Object.entries(snap.files)) this.projects.set(path, { sha: f.sha, base: f.base ?? f.text ?? null, doc: null });
         for (const f of snap.folders || []) this.folders.add(f);
+        if (snap.order) this.order = snap.order;
       }
       for (const op of this.pending) if (!this.projects.has(op.project)) this.projects.set(op.project, { sha: null, base: null, doc: null });
       for (const p of this.projects.keys()) this.rebuild(p);
@@ -215,7 +219,7 @@ export class Workspace {
     const files = {};
     for (const [path, p] of this.projects) files[path] = { sha: p.sha, base: p.base };
     try {
-      this.cache.set('snapshot', JSON.stringify({ files, folders: [...this.folders] }));
+      this.cache.set('snapshot', JSON.stringify({ files, folders: [...this.folders], order: this.order }));
       this.cache.set('pending', JSON.stringify(this.pending));
     } catch { /* storage full or blocked */ }
   }
@@ -238,6 +242,9 @@ export class Workspace {
     const list = await this.store.listFiles();
     const next = new Map();
     const folders = new Set();
+    const of = list.find((f) => f.path === ORDER_FILE);
+    if (!of) this.order = { sha: null, text: null };
+    else if (of.sha !== this.order.sha) this.order = { sha: of.sha, text: await this.store.readFile(of.path, of.sha) };
     await Promise.all(list.map(async (f) => {
       const parts = f.path.split('/');
       for (let i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join('/'));
@@ -344,7 +351,23 @@ export class Workspace {
       const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : null;
       (parent && nodes.get(parent) ? nodes.get(parent).children : roots).push(node);
     }
+    // Custom order from project-order.md, then by name.
+    const map = parseOrder(this.order.text);
+    const sort = (list, parent) => {
+      const names = orderChildren(map, parent, list.map((n) => n.name));
+      list.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+      for (const n of list) sort(n.children, n.path);
+    };
+    sort(roots, '');
     return roots;
+  }
+
+  /** Every project path in the sidebar tree. */
+  projectPaths() {
+    const out = [];
+    const walk = (nodes) => nodes.forEach((n) => { out.push(n.path); walk(n.children); });
+    walk(this.tree());
+    return out;
   }
 
   doc(project) {
@@ -582,21 +605,48 @@ export class Workspace {
   async moveProject(path, newPath) {
     newPath = newPath.split('/').map(cleanName).filter(Boolean).join('/');
     if (!newPath || newPath === path) return path;
-    if (newPath.startsWith(path + '/')) throw new Error("A project can't go inside itself");
-    if (isBin(newPath)) throw new Error(`"${BIN}" is where deleted things go. Please pick another name.`);
+    const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+    // A rename keeps its place among its siblings; a move goes last.
+    let before = null;
+    if (parentOf(newPath) === parentOf(path)) {
+      const sibs = orderChildren(parseOrder(this.order.text), parentOf(path), this.projectPaths().filter((p) => parentOf(p) === parentOf(path)).map((p) => p.split('/').pop()));
+      before = sibs[sibs.indexOf(path.split('/').pop()) + 1] || null;
+    }
+    return this.placeProject(path, parentOf(newPath), before, newPath.split('/').pop());
+  }
+
+  /**
+   * Drag and drop in the sidebar: put a project (with everything inside it)
+   * under newParent ('' = top level), before the sibling named beforeName
+   * (null = last), optionally renamed. One commit. Returns the new path.
+   */
+  async placeProject(path, newParent, beforeName = null, newName = null) {
+    const name = cleanName(newName || path.split('/').pop());
+    const newPath = newParent ? `${newParent}/${name}` : name;
+    if (newParent === path || newParent.startsWith(path + '/')) throw new Error("A project can't go inside itself");
+    if (isBin(newPath) || newPath === INBOX) throw new Error(`"${newPath}" is reserved. Please pick another name.`);
+    if (newPath !== path && (this.projects.has(newPath) || this.folders.has(newPath))) throw new Error(`There is already a project called ${name} there.`);
     await this.needOnline();
+    const paths = this.projectPaths();
+    const order = serializeOrder(moveInOrder(parseOrder(this.order.text), paths, path, newParent, beforeName, name),
+      paths.map((p) => (p === path || p.startsWith(path + '/') ? newPath + p.slice(path.length) : p)));
+    if (newPath === path) {
+      if (order !== this.order.text) await this.store.commit([{ path: ORDER_FILE, text: order }], `Reorder projects: ${newParent || 'top level'}`);
+      await this.sync();
+      return path;
+    }
     const files = await this.store.listFiles();
     const changes = files
       .filter((f) => f.path.startsWith(path + '/'))
       .map((f) => ({ path: newPath + f.path.slice(path.length), from: f.path }));
-    if (!changes.length) return newPath;
+    changes.push({ path: ORDER_FILE, text: order });
     // Keep the "# Name" heading in the project's own file in step with its new name.
     const own = changes.find((c) => c.from === fileOf(path));
     const cur = this.projects.get(path);
-    const oldName = path.split('/').pop(), newName = newPath.split('/').pop();
-    if (own && cur?.base && oldName !== newName && cur.doc.preamble[0] === `# ${oldName}`) {
+    const oldName = path.split('/').pop();
+    if (own && cur?.base && oldName !== name && cur.doc.preamble[0] === `# ${oldName}`) {
       const doc = parseFile(cur.base);
-      doc.preamble[0] = `# ${newName}`;
+      doc.preamble[0] = `# ${name}`;
       changes.push({ path: fileOf(path), delete: true });
       delete own.from;
       own.text = serializeFile(doc);

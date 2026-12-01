@@ -84,7 +84,7 @@ test('workspace with in-memory store', async () => {
   await ws.moveProject('Home/Garden', 'Garden');
   assert.ok(files['Garden/tasks.md']);
   await ws.sync();
-  assert.deepEqual(ws.tree().map((n) => n.name), ['Garden', 'Home']);
+  assert.deepEqual(ws.tree().map((n) => n.name), ['Home', 'Garden']); // a moved project goes last
 });
 
 test('urgency token, legacy labels and quick add', () => {

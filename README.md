@@ -88,6 +88,17 @@ collapsed project's arrow opens it), or onto Do ASAP, Priority 1 or Follow
 up to set that on the task. Each drop has Undo in its message. The order is the
 order of the lines in tasks.md.
 
+## Project order
+
+Drag a project in the sidebar (long-press on the phone) onto the top or
+bottom edge of another project to put it before or after, or onto its
+middle to put it inside; sub-projects and tasks move along. Inbox and Bin
+stay put. Moving into or out of a project needs a connection.
+
+The order is kept in `project-order.md` at the top of the space, as a
+nested list of project names (indented = sub-project). Projects not listed
+come after the listed ones, by name. The file is optional.
+
 ## Search
 
 **Search** (top of the sidebar, or `/` on a keyboard) finds tasks and

@@ -1733,8 +1733,139 @@ $('#content').addEventListener('pointerdown', (e) => {
   document.addEventListener('pointercancel', onDragCancel);
 });
 // While dragging, the finger moves the task instead of scrolling the list.
-document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', (e) => { if (drag?.active || pdrag?.active) e.preventDefault(); }, { passive: false });
 $('#content').addEventListener('contextmenu', (e) => { if (state.view.type === 'project' && e.target.closest('.task')) e.preventDefault(); });
+
+// ---------------------------------------------------------------- drag projects
+// Drag a project in the sidebar (press and move with a mouse, long press on
+// touch): drop on the top or bottom edge of another project to put it before
+// or after, or on its middle to nest it inside. Inbox and Bin stay put.
+let pdrag = null;
+const parentPath = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+
+$('#nav').addEventListener('pointerdown', (e) => {
+  if (pdrag || drag || e.button > 0) return;
+  const item = e.target.closest('.nav-item[data-project]');
+  if (!item || item.dataset.project === INBOX || e.target.closest('.twisty')) return;
+  if (e.pointerType === 'mouse') e.preventDefault();
+  pdrag = { item, path: item.dataset.project, pointer: e.pointerId, x: e.clientX, y: e.clientY, active: false };
+  if (e.pointerType !== 'mouse') pdrag.hold = setTimeout(() => pdrag && !pdrag.active && startProjectDrag(), HOLD_MS);
+  document.addEventListener('pointermove', onProjectMove);
+  document.addEventListener('pointerup', onProjectUp);
+  document.addEventListener('pointercancel', onProjectCancel);
+});
+$('#nav').addEventListener('contextmenu', (e) => { if (e.target.closest('.nav-item[data-project]')) e.preventDefault(); });
+
+function startProjectDrag() {
+  const d = pdrag;
+  d.active = true;
+  d.y0 = d.y;
+  const r = d.item.getBoundingClientRect();
+  d.ghost = d.item.cloneNode(true);
+  d.ghost.classList.add('nav-ghost');
+  d.ghost.style.width = r.width + 'px';
+  document.body.appendChild(d.ghost);
+  d.item.classList.add('drag-src');
+  document.body.classList.add('dragging');
+  if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
+  d.timer = setInterval(() => {
+    // Scroll near the edges, once the project has actually been moved.
+    if (Math.abs(d.y - d.y0) < 24) return;
+    const nav = $('#nav'), nr = nav.getBoundingClientRect();
+    if (d.y < nr.top + 32 && d.y < d.y0) nav.scrollTop -= 8; else if (d.y > nr.bottom - 32 && d.y > d.y0) nav.scrollTop += 8; else return;
+    projectTarget();
+  }, 16);
+  projectTarget();
+}
+
+function onProjectMove(e) {
+  const d = pdrag;
+  if (!d || e.pointerId !== d.pointer) return;
+  if (!d.active) {
+    if (Math.abs(e.clientY - d.y) < 6 && Math.abs(e.clientX - d.x) < 6) return;
+    if (e.pointerType === 'mouse') { d.x = e.clientX; d.y = e.clientY; return startProjectDrag(); }
+    return endProjectDrag(false); // a scroll
+  }
+  d.x = e.clientX; d.y = e.clientY;
+  projectTarget();
+}
+const onProjectUp = () => pdrag && endProjectDrag(true);
+const onProjectCancel = () => pdrag && endProjectDrag(false);
+
+/** Work out where the project would land, and show it. */
+function projectTarget() {
+  const d = pdrag;
+  d.ghost.style.left = (d.x + 14) + 'px';
+  d.ghost.style.top = (d.y + 10) + 'px';
+  $('#nav').querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-into'));
+  const el = document.elementFromPoint(d.x, d.y);
+  const item = el?.closest('#nav .nav-item[data-project]');
+  d.target = null;
+  // Hovering a collapsed project's arrow opens it.
+  const tw = el?.closest('.twisty:not(.open)');
+  if (tw && d.openFor !== tw.dataset.toggle) {
+    clearTimeout(d.openTimer);
+    d.openFor = tw.dataset.toggle;
+    d.openTimer = setTimeout(() => {
+      if (pdrag !== d) return;
+      state.collapsed.delete(d.openFor);
+      LS.set('todo.collapsed', JSON.stringify([...state.collapsed]));
+      renderSidebar();
+      d.item = $('#nav').querySelector(`.nav-item[data-project="${CSS.escape(d.path)}"]`) || d.item;
+      d.item.classList.add('drag-src');
+      projectTarget();
+    }, 350);
+  } else if (!tw) { clearTimeout(d.openTimer); d.openFor = null; }
+  if (!item || item.dataset.project === INBOX) return;
+  const to = item.dataset.project;
+  if (to === d.path || to.startsWith(d.path + '/')) return;
+  const r = item.getBoundingClientRect();
+  const f = (d.y - r.top) / r.height;
+  const zone = f < 0.3 ? 'before' : f > 0.7 ? 'after' : 'into';
+  d.target = { to, zone };
+  item.classList.add('drop-' + zone);
+}
+
+function endProjectDrag(commit) {
+  const d = pdrag;
+  pdrag = null;
+  clearTimeout(d.hold); clearTimeout(d.openTimer);
+  document.removeEventListener('pointermove', onProjectMove);
+  document.removeEventListener('pointerup', onProjectUp);
+  document.removeEventListener('pointercancel', onProjectCancel);
+  if (!d.active) return;
+  clearInterval(d.timer);
+  d.ghost.remove();
+  document.body.classList.remove('dragging');
+  window.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+  setTimeout(() => window.dispatchEvent(new Event('click')), 0);
+  renderSidebar();
+  if (!commit || !d.target) return;
+  const { to, zone } = d.target;
+  const siblings = (parent) => ws.projectPaths().filter((p) => parentPath(p) === parent).map((p) => p.split('/').pop());
+  let parent, before;
+  if (zone === 'into') { parent = to; before = null; }
+  else {
+    parent = parentPath(to);
+    const sibs = siblings(parent).filter((n) => (parent ? `${parent}/${n}` : n) !== d.path);
+    const i = sibs.indexOf(to.split('/').pop());
+    before = zone === 'before' ? sibs[i] : sibs[i + 1] || null;
+  }
+  const oldParent = parentPath(d.path);
+  const oldSibs = siblings(oldParent);
+  const oldBefore = oldSibs[oldSibs.indexOf(d.path.split('/').pop()) + 1] || null;
+  if (parent === oldParent && before === oldBefore) return;
+  const name = d.path.split('/').pop();
+  write(async () => {
+    const np = await ws.placeProject(d.path, parent, before);
+    const v = state.view;
+    if (v.type === 'project' && (v.path === d.path || v.path.startsWith(d.path + '/'))) setView({ type: 'project', path: np + v.path.slice(d.path.length) });
+    if (parent) { state.collapsed.delete(parent); LS.set('todo.collapsed', JSON.stringify([...state.collapsed])); }
+    toast(parent !== oldParent ? `Moved ${name} ${parent ? 'into ' + projName(parent) : 'to the top level'}` : `Moved ${name}`, {
+      label: 'Undo', run: () => write(() => ws.placeProject(np, oldParent, oldBefore)),
+    });
+  });
+}
 
 // ---------------------------------------------------------------- sidebar width
 // Desktop: drag the sidebar's edge to make it wider (remembered on this device).

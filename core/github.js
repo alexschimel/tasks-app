@@ -89,11 +89,68 @@ export class GitHubStore {
     return b64decode(f.content);
   }
 
+  /**
+   * Latest run of the repo's format-check workflow (any GitHub Actions
+   * workflow with "format" in its name or file) on this branch:
+   * { status: 'failure' | 'success' | 'running', url, sha, at }, or null when
+   * there is none or the token may not read Actions.
+   */
+  async formatCheck() {
+    let data;
+    try {
+      data = await this.api('GET', `${this.repoUrl}/actions/runs?branch=${encodeURIComponent(this.cfg.branch)}&per_page=30`);
+    } catch (e) {
+      if (e.status === 403 || e.status === 404) return null;
+      throw e;
+    }
+    const run = (data.workflow_runs || []).find((r) => /format/i.test(`${r.name || ''} ${r.path || ''}`));
+    if (!run) return null;
+    const status = run.status !== 'completed' ? 'running' : run.conclusion === 'success' || run.conclusion === 'skipped' ? 'success' : run.conclusion === 'cancelled' ? 'success' : 'failure';
+    return { status, url: run.html_url, sha: run.head_sha, at: run.updated_at };
+  }
+
+  // ---- history, for undoing agent changes ----
+
+  async headSha() {
+    const ref = await this.api('GET', `${this.repoUrl}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`);
+    return ref.object.sha;
+  }
+
+  /** Newest first: [{ sha, message, date }]. */
+  async recentCommits(n = 50) {
+    const q = `sha=${encodeURIComponent(this.cfg.branch)}&per_page=${n}` + (this.root ? `&path=${encodeURIComponent(this.root)}` : '');
+    const list = await this.api('GET', `${this.repoUrl}/commits?${q}`);
+    return list.map((c) => ({ sha: c.sha, message: c.commit.message, date: c.commit.author?.date || c.commit.committer?.date }));
+  }
+
+  /** { parent, files: [{ path, status, previous }] } with paths relative to the space. */
+  async commitDetails(sha) {
+    const c = await this.api('GET', `${this.repoUrl}/commits/${sha}`);
+    const prefix = this.root ? this.root + '/' : '';
+    const inSpace = (p) => p && p.startsWith(prefix);
+    return {
+      parent: c.parents[0]?.sha,
+      files: (c.files || []).filter((f) => inSpace(f.filename) || inSpace(f.previous_filename))
+        .map((f) => ({ path: this.rel(f.filename), status: f.status, previous: f.previous_filename ? this.rel(f.previous_filename) : null })),
+    };
+  }
+
+  /** A file's text at a commit, or null if it did not exist there. */
+  async readAt(path, ref) {
+    try {
+      const f = await this.api('GET', `${this.repoUrl}/contents/${encPath(this.full(path))}?ref=${encodeURIComponent(ref)}`);
+      return b64decode(f.content);
+    } catch (e) {
+      if (e.status === 404) return null;
+      throw e;
+    }
+  }
+
   /** Write one file. prevSha null means "create". Returns the new blob sha. */
   async writeFile(path, text, prevSha, message) {
     try {
       const r = await this.api('PUT', `${this.repoUrl}/contents/${encPath(this.full(path))}`, {
-        message: message || `Update ${path}`,
+        message: (this.cfg.commitPrefix || '') + (message || `Update ${path}`),
         content: b64encode(text),
         branch: this.cfg.branch,
         ...(prevSha ? { sha: prevSha } : {}),
@@ -111,8 +168,9 @@ export class GitHubStore {
    *          [{ path, from }] to move an existing file (keeps its content).
    * Returns { [path]: newSha } for written files.
    */
-  async commit(changes, message) {
+  async commit(changes, message, { expectHead = null } = {}) {
     const ref = await this.api('GET', `${this.repoUrl}/git/ref/heads/${encodeURIComponent(this.cfg.branch)}`);
+    if (expectHead && ref.object.sha !== expectHead) throw new ConflictError(changes[0]?.path || '');
     const head = await this.api('GET', `${this.repoUrl}/git/commits/${ref.object.sha}`);
     const existing = new Map((await this.listFiles()).map((f) => [f.path, f.sha]));
     const tree = [];
@@ -130,7 +188,7 @@ export class GitHubStore {
     }
     if (!tree.length) return {};
     const newTree = await this.api('POST', `${this.repoUrl}/git/trees`, { base_tree: head.tree.sha, tree });
-    const commit = await this.api('POST', `${this.repoUrl}/git/commits`, { message, tree: newTree.sha, parents: [head.sha] });
+    const commit = await this.api('POST', `${this.repoUrl}/git/commits`, { message: (this.cfg.commitPrefix || '') + message, tree: newTree.sha, parents: [head.sha] });
     try {
       await this.api('PATCH', `${this.repoUrl}/git/refs/heads/${encodeURIComponent(this.cfg.branch)}`, { sha: commit.sha });
     } catch (e) {

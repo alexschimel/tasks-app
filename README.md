@@ -75,6 +75,21 @@ In a project, long-press a task on the phone (or press and drag with a
 mouse) and drag it up or down, or into another section. The order is the
 order of the lines in tasks.md.
 
+## AI agents
+
+Agents that edit the data repo start their commit messages with
+`[agent:<name>]`; the app's own commits start with `[app]`.
+
+- **Recent agent changes** (⋯ menu) lists agent commits with an Undo button.
+  Undo reverses only that commit's task changes on top of the current files,
+  as one `[app] Undo agent change <sha>: ...` commit. If a task the agent
+  touched was changed again since, the undo is refused and nothing is
+  written. Moved or renamed projects can't be undone this way.
+- If the data repo has a GitHub Actions workflow with "format" in its name
+  and its latest run failed, the sidebar shows "Format check failed" linking
+  to it. This needs the token to have **Actions: Read-only** permission;
+  without it the warning simply never shows.
+
 ## Working offline
 
 Adding, editing, completing, moving and deleting tasks, sections and new

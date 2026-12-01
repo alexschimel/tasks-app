@@ -133,7 +133,11 @@ export function applyOp(doc, op, liveId = null) {
 }
 
 function describe(ops) {
-  if (ops.length > 1) return `Update ${ops[0].project} (${ops.length} changes)`;
+  if (ops.length > 1) {
+    // Name deletions, so checks on the repo can tell them from lost tasks.
+    const dels = ops.filter((o) => o.kind === 'delete' || o.kind === 'deleteSection').map((o) => describe([o]));
+    return `Update ${ops[0].project} (${ops.length} changes)` + (dels.length ? `: ${dels.join('; ')}` : '');
+  }
   const op = ops[0];
   const t = op.fields?.title || op.changes?.title || op.match?.title || '';
   switch (op.kind) {

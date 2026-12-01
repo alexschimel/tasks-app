@@ -1,6 +1,7 @@
 import { Workspace, INBOX, isNetworkError } from './core/workspace.js';
 import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
+import { recentAgentChanges, undoAgentChange, UndoRefused } from './core/undo.js';
 import { parseQuickAdd, isoDate } from './core/quickadd.js';
 import { compareTasks, URGENCY, projectDescription } from './core/format.js';
 
@@ -26,6 +27,7 @@ const I = {
   flag: svg('<path d="M5 21V4h11l-2 4 2 4H5"/>'),
   trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
+  undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
   up: svg('<path d="m6 15 6-6 6 6"/>'),
   down: svg('<path d="m6 9 6 6 6-6"/>'),
   folder: svg('<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>'),
@@ -82,7 +84,7 @@ let spaces = loadSpaces();
 const workspaces = new Map();
 
 function storeFor(space) {
-  return space.type === 'github' ? new GitHubStore(space) : new LocalStore(space);
+  return space.type === 'github' ? new GitHubStore({ ...space, commitPrefix: '[app] ' }) : new LocalStore(space);
 }
 function wsFor(space) {
   if (!workspaces.has(space.id)) {
@@ -135,6 +137,29 @@ function setSyncState() {
   btn.title = n ? waiting : 'Sync now';
 }
 
+// The data repo's format check (a GitHub Action). If its latest run failed,
+// a small warning in the sidebar links to it.
+let formatState = null;
+let formatCheckedAt = 0;
+async function checkFormat(force = false) {
+  const store = ws.store;
+  if (!store.formatCheck || ws.offline || (!force && Date.now() - formatCheckedAt < 60000)) return;
+  formatCheckedAt = Date.now();
+  try {
+    const r = await store.formatCheck();
+    if (store !== ws.store) return;
+    formatState = r && r.status === 'failure' ? r : null;
+  } catch { /* try again next sync */ }
+  renderFormatWarning();
+}
+
+function renderFormatWarning() {
+  const el = $('#formatWarn');
+  el.hidden = !formatState;
+  if (formatState) el.href = formatState.url;
+  document.body.classList.toggle('format-bad', !!formatState);
+}
+
 async function sync({ quiet = false } = {}) {
   if (syncing) return;
   syncing = true; setSyncState();
@@ -142,6 +167,7 @@ async function sync({ quiet = false } = {}) {
   try {
     await target.sync();
     lastError = null;
+    checkFormat();
     if (target.offline && !quiet) toast("You're offline. Changes are kept on this device until you're back online.");
   } catch (e) {
     if (isNetworkError(e)) {
@@ -1060,6 +1086,7 @@ function viewMenu(anchor) {
     }
   }
   items.push({ label: state.showDone ? 'Hide completed' : 'Show completed', icon: I.done, action: toggleShowDone });
+  if (ws.store.recentCommits) items.push({ label: 'Recent agent changes', icon: I.undo, action: agentChanges });
   showMenu(anchor, items);
 }
 
@@ -1093,6 +1120,60 @@ async function editSectionDesc(idx) {
   const name = sec.name;
   const text = await askText({ title: `${name} description`, value: sec.description || '' });
   if (text != null && text.trim() !== (sec.description || '')) write(() => ws.setSectionDescription(path, name, text));
+}
+
+// ---------------------------------------------------------------- agent changes
+function ago(iso) {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+/** Commits labelled [agent:name], each with an Undo button. */
+async function agentChanges() {
+  openDialog(`<div class="dlg agent-dlg"><div class="dlg-head"><h2>Recent agent changes</h2></div>
+    <div class="dlg-body"><div class="agent-msg" hidden></div><ul class="agent-list"><li class="agent-empty">Loading…</li></ul></div>
+    <div class="dlg-foot"><button class="btn" data-x>Close</button></div></div>`);
+  const box = dlg.querySelector('.agent-dlg');
+  box.querySelector('[data-x]').onclick = closeDialog;
+  const msg = (text, ok = false) => { const m = box.querySelector('.agent-msg'); m.hidden = !text; m.textContent = text || ''; m.classList.toggle('ok', ok); };
+  let list = [];
+  const draw = () => {
+    box.querySelector('.agent-list').innerHTML = list.length ? list.map((c, i) => `<li>
+      <div class="agent-main"><div class="agent-subject">${esc(c.subject || '(no description)')}</div>
+        <div class="agent-meta"><span class="chip">${esc(c.agent)}</span>${esc(ago(c.date))}</div></div>
+      ${c.undone ? '<span class="agent-undone">Undone</span>' : `<button class="btn" data-undo="${i}">Undo</button>`}
+    </li>`).join('') : '<li class="agent-empty">No changes by agents yet.</li>';
+  };
+  const load = async () => {
+    try { list = await recentAgentChanges(ws.store, 30); draw(); }
+    catch (e) { box.querySelector('.agent-list').innerHTML = `<li class="agent-empty">${esc(isNetworkError(e) ? "You're offline. Try again when you're back online." : e.message)}</li>`; }
+  };
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-undo]');
+    if (!b) return;
+    const c = list[Number(b.dataset.undo)];
+    box.querySelectorAll('[data-undo]').forEach((x) => { x.disabled = true; });
+    b.textContent = 'Undoing…';
+    msg('');
+    try {
+      await ws.flush();
+      if (ws.pending.length) throw new UndoRefused('Your own recent changes have not synced yet. Try again once they have.');
+      await sync({ quiet: true });
+      await undoAgentChange(ws.store, c);
+      await sync({ quiet: true });
+      msg(`Undone: ${c.subject}`, true);
+    } catch (err) {
+      msg(err instanceof UndoRefused ? err.message
+        : err.conflict ? 'The lists changed while undoing. Nothing was changed, so you can try again.'
+          : isNetworkError(err) ? "You're offline. Try again when you're back online." : err.message);
+    }
+    await load();
+  };
+  load();
 }
 
 async function addSection() {
@@ -1264,6 +1345,7 @@ function switchSpace(id) {
   LS.set('todo.space', id);
   ws = wsFor(space());
   lastError = null;
+  formatState = null; formatCheckedAt = 0; renderFormatWarning();
   setView({ type: 'project', path: INBOX });
   sync();
 }

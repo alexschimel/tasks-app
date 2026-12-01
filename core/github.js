@@ -1,7 +1,7 @@
 // GitHub storage backend. Uses only fetch + the GitHub REST API, so it runs in
 // a browser (no server needed) and in Node 18+.
 //
-// config: { owner, repo, branch, root, token }
+// config: { owner, repo, branch, root, token, headers? }
 // "root" is the folder inside the repo that holds this space, e.g. "home".
 
 const API = 'https://api.github.com';
@@ -42,6 +42,7 @@ export class GitHubStore {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${this.cfg.token}`,
         'X-GitHub-Api-Version': '2022-11-28',
+        ...(this.cfg.headers || {}), // e.g. User-Agent, required by GitHub outside browsers
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,

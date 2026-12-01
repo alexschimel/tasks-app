@@ -1,0 +1,16 @@
+# Cloudflare Worker for the work-tasks MCP server. See mcp/README.md.
+name = "work-tasks-mcp"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[vars]
+GITHUB_OWNER = "alexschimel"
+GITHUB_REPO = "tasks-work"
+GITHUB_BRANCH = "main"
+GITHUB_ROOT = ""
+
+# Secrets are set in the Cloudflare dashboard (Settings -> Variables and Secrets),
+# never in this file:
+#   GITHUB_TOKEN  fine-grained token, Contents read/write on tasks-work only
+#   PASSPHRASE    12+ characters, typed once when you connect the dot

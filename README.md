@@ -93,7 +93,7 @@ order of the lines in tasks.md.
 Drag a project in the sidebar (long-press on the phone) onto the top or
 bottom edge of another project to put it before or after, or onto its
 middle to put it inside; sub-projects and tasks move along. Inbox and Bin
-stay put. Moving into or out of a project needs a connection.
+stay put. Dragging projects needs a connection.
 
 The order is kept in `project-order.md` at the top of the space, as a
 nested list of project names (indented = sub-project). Projects not listed

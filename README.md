@@ -47,7 +47,7 @@ Optional section description.
 - `!p1`–`!p3` set priority (no tag means P4), `@word` is a label,
   `due:YYYY-MM-DD` is a date.
 - `!u1`–`!u4` set urgency: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one
-  day. No tag means no urgency. Old Todoist-style labels `@do_ASAP`,
+  day. No tag means no urgency. Older labels `@do_ASAP`,
   `@do_soon`, `@do_sometimes`, `@do_one_day` are read as urgency and
   rewritten as `!u` tags the next time that file is saved.
 - `@follow_up` is an ordinary label with its own sidebar shortcut.

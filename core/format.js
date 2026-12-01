@@ -36,7 +36,7 @@
 //   - Deleted items go to the Bin folder (see workspace.js); a binned task
 //     carries deleted:YYYY-MM-DD.
 //   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one day.
-//     No !u token means no urgency. Old Todoist-style labels @do_ASAP,
+//     No !u token means no urgency. Older labels @do_ASAP,
 //     @do_soon, @do_sometimes and @do_one_day are read as urgency too.
 
 const TASK_RE = /^[-*+] \[( |x|X)\]\s?(.*)$/;

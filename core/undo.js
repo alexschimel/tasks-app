@@ -3,7 +3,7 @@
 // Undoable: tasks added, edited, completed, moved (between sections or
 // projects), deleted or binned; sections added, renamed, deleted or binned
 // (they come back in their old place, with their description); project and
-// section descriptions; section order; projects created, renamed, moved, deleted or moved
+// section descriptions; task and section order; projects created, renamed, moved, deleted or moved
 // to the Bin (whole folders, file by file); the Bin being emptied.
 //
 // Agents label their commits "[agent:<name>] ...". Undoing one compares each
@@ -157,6 +157,24 @@ export function revertText(beforeText, afterText, currentText) {
       changed = true;
     }
   }
+  // Task order within each section (an agent may only have reordered tasks).
+  const C2 = index(cur);
+  const keysIn = (map, name) => [...map].filter(([, v]) => (v.section.name || null) === (name || null)).map(([k]) => k);
+  for (const sb of before.sections) {
+    const sa = sectionNamed(after, sb.name);
+    if (!sa) continue;
+    const kb = keysIn(B, sb.name).filter((k) => keysIn(A, sb.name).includes(k));
+    const ka = keysIn(A, sb.name).filter((k) => kb.includes(k));
+    if (kb.join('\n') === ka.join('\n')) continue;
+    const sc = sectionNamed(cur, sb.name);
+    const kc = sc ? keysIn(C2, sb.name).filter((k) => ka.includes(k)) : [];
+    if (kc.join('\n') !== ka.join('\n')) { conflicts.push(`the task order in ${sb.name || 'the project'}`); continue; }
+    const slots = kc.map((k) => sc.items.indexOf(C2.get(k).task));
+    const tasks = kb.map((k) => C2.get(k).task);
+    slots.forEach((slot, i) => { sc.items[slot] = tasks[i]; });
+    changed = true;
+  }
+
   // Section order.
   const names = (doc) => doc.sections.map((x) => x.name).filter(Boolean);
   const inAll = (n) => sectionNamed(before, n) && sectionNamed(after, n);

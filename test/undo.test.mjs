@@ -152,3 +152,13 @@ test('section reorder', () => {
   assert.equal(revertText(before, after, after).text, before);
   assert.deepEqual(revertText(before, after, '# P\n\n## A\n\n- [ ] a\n\n## C\n\n- [ ] c\n\n## B\n').conflicts, ['the section order']);
 });
+
+test('task reorder within a section', () => {
+  const before = '# P\n\n- [ ] A\n- [ ] B\n- [ ] C\n';
+  const after = '# P\n\n- [ ] B\n- [ ] A\n- [ ] C\n';
+  const r = revertText(before, after, after + '- [ ] Mine\n');
+  assert.deepEqual(r.conflicts, []);
+  assert.equal(r.changed, true);
+  assert.equal(r.text, '# P\n\n- [ ] A\n- [ ] B\n- [ ] C\n- [ ] Mine\n');
+  assert.deepEqual(revertText(before, after, '# P\n\n- [ ] C\n- [ ] B\n- [ ] A\n').conflicts, ['the task order in the project']);
+});

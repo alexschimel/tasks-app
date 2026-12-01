@@ -99,7 +99,9 @@ Agents that edit the data repo start their commit messages with
   Undo reverses only that commit's task changes on top of the current files,
   as one `[app] Undo agent change <sha>: ...` commit. If a task the agent
   touched was changed again since, the undo is refused and nothing is
-  written. Moved or renamed projects can't be undone this way.
+  written. Undoable: task adds, edits, completions, moves and deletes;
+  section adds, renames, reorders and deletes; descriptions; project
+  creates, renames, moves and deletes (to the Bin), including sub-folders.
 - If the data repo has a GitHub Actions workflow with "format" in its name
   and its latest run failed, the sidebar shows "Format check failed" linking
   to it. This needs the token to have **Actions: Read-only** permission;

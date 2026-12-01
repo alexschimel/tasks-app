@@ -69,3 +69,86 @@ test('undo end to end, and the history list', async () => {
   await assert.rejects(undoAgentChange(store, list[0]), (e) => e instanceof UndoRefused && /New from agent/.test(e.message));
   assert.equal(store.commits.length, 1);
 });
+
+// A tiny history: { sha: { parent, message, files: {path: text} } }; details are computed.
+function historyStore(list) {
+  const byS = new Map(list.map((c) => [c.sha, c]));
+  const commits = [];
+  return {
+    commits,
+    head: list[list.length - 1].sha,
+    async recentCommits() { return [...list].reverse().map((c) => ({ sha: c.sha, message: c.message, date: '2026-12-01T08:00:00Z' })); },
+    async headSha() { return this.head; },
+    async commitDetails(sha) {
+      const c = byS.get(sha), prev = byS.get(c.parent)?.files || {};
+      const files = [];
+      const gone = Object.keys(prev).filter((k) => !(k in c.files));
+      const added = Object.keys(c.files).filter((k) => !(k in prev));
+      for (const k of added) {
+        const from = c.renames?.[k];
+        if (from) files.push({ path: k, status: 'renamed', previous: from });
+        else files.push({ path: k, status: 'added' });
+      }
+      for (const k of gone) if (!Object.values(c.renames || {}).includes(k)) files.push({ path: k, status: 'removed' });
+      for (const k of Object.keys(c.files)) if (k in prev && prev[k] !== c.files[k]) files.push({ path: k, status: 'modified' });
+      return { parent: c.parent, files };
+    },
+    async readAt(path, ref) { return byS.get(ref).files[path] ?? null; },
+    async commit(changes, message, opts) { commits.push({ changes, message, opts }); },
+  };
+}
+const sha = (n) => n.repeat(8);
+
+test('undo a project rename, keeping tasks added since', async () => {
+  const store = historyStore([
+    { sha: sha('a'), files: { 'Work/tasks.md': '# Work\n\n- [ ] A\n' } },
+    { sha: sha('b'), parent: sha('a'), message: '[agent:pip] Rename Work to Jobs', renames: { 'Jobs/tasks.md': 'Work/tasks.md' }, files: { 'Jobs/tasks.md': '# Jobs\n\n- [ ] A\n' } },
+    { sha: sha('c'), parent: sha('b'), message: '[app] Add task: Mine', files: { 'Jobs/tasks.md': '# Jobs\n\n- [ ] A\n- [ ] Mine\n' } },
+  ]);
+  const [c] = await recentAgentChanges(store);
+  await undoAgentChange(store, c);
+  assert.deepEqual(store.commits[0].changes, [{ path: 'Work/tasks.md', text: '# Work\n\n- [ ] A\n- [ ] Mine\n' }, { path: 'Jobs/tasks.md', delete: true }]);
+});
+
+test('undo a project moved to the Bin', async () => {
+  const store = historyStore([
+    { sha: sha('a'), files: { 'Work/tasks.md': '# Work\n\n- [ ] A\n', 'Work/Hiring/tasks.md': '# Hiring\n' } },
+    { sha: sha('b'), parent: sha('a'), message: '[agent:pip] Delete project: Work', renames: { 'Bin/Work/tasks.md': 'Work/tasks.md', 'Bin/Work/Hiring/tasks.md': 'Work/Hiring/tasks.md' },
+      files: { 'Bin/Work/tasks.md': '---\ndeleted: 2026-12-01\nfrom: Work\n---\n\n# Work\n\n- [ ] A\n', 'Bin/Work/Hiring/tasks.md': '# Hiring\n' } },
+  ]);
+  const [c] = await recentAgentChanges(store);
+  await undoAgentChange(store, c);
+  const ch = store.commits[0].changes;
+  assert.deepEqual(ch.find((x) => x.path === 'Work/tasks.md'), { path: 'Work/tasks.md', text: '# Work\n\n- [ ] A\n' });
+  assert.ok(ch.find((x) => x.path === 'Work/Hiring/tasks.md'));
+  assert.ok(ch.find((x) => x.path === 'Bin/Work/tasks.md' && x.delete));
+});
+
+test('refuses a rename undo when the old name is taken again', async () => {
+  const store = historyStore([
+    { sha: sha('a'), files: { 'Work/tasks.md': '# Work\n' } },
+    { sha: sha('b'), parent: sha('a'), message: '[agent:pip] Rename', renames: { 'Jobs/tasks.md': 'Work/tasks.md' }, files: { 'Jobs/tasks.md': '# Jobs\n' } },
+    { sha: sha('c'), parent: sha('b'), message: '[app] Add project: Work', files: { 'Jobs/tasks.md': '# Jobs\n', 'Work/tasks.md': '# Work\n' } },
+  ]);
+  const [c] = await recentAgentChanges(store);
+  await assert.rejects(undoAgentChange(store, c), (e) => e instanceof UndoRefused && /Work \(exists again\)/.test(e.message));
+  assert.equal(store.commits.length, 0);
+});
+
+test('sections: rename, bin and empty sections come back in place', () => {
+  const before = '# P\n\n- [ ] Top\n\n## Next\n\nSoon things.\n\n- [ ] N1\n\n## Empty\n\n## Later\n\n- [ ] L1\n';
+  // Agent renamed Next -> Soon, deleted Empty, and binned Later (its task moved to the Bin file).
+  const after = '# P\n\n- [ ] Top\n\n## Soon\n\nSoon things.\n\n- [ ] N1\n';
+  const r = revertText(before, after, after + '- [ ] Mine\n');
+  assert.deepEqual(r.conflicts, []);
+  assert.equal(r.text, '# P\n\n- [ ] Top\n\n## Next\n\nSoon things.\n\n- [ ] N1\n\n## Empty\n\n## Later\n\n- [ ] L1\n\n## Soon\n\nSoon things.\n\n- [ ] Mine\n');
+  const clean = revertText(before, after, after);
+  assert.equal(clean.text, before);
+});
+
+test('section reorder', () => {
+  const before = '# P\n\n## A\n\n- [ ] a\n\n## B\n\n## C\n\n- [ ] c\n';
+  const after = '# P\n\n## C\n\n- [ ] c\n\n## A\n\n- [ ] a\n\n## B\n';
+  assert.equal(revertText(before, after, after).text, before);
+  assert.deepEqual(revertText(before, after, '# P\n\n## A\n\n- [ ] a\n\n## C\n\n- [ ] c\n\n## B\n').conflicts, ['the section order']);
+});

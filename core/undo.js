@@ -1,5 +1,11 @@
 // Undo one commit made by an AI agent, at the level of tasks.
 //
+// Undoable: tasks added, edited, completed, moved (between sections or
+// projects), deleted or binned; sections added, renamed, deleted or binned
+// (they come back in their old place, with their description); project and
+// section descriptions; section order; projects created, renamed, moved, deleted or moved
+// to the Bin (whole folders, file by file); the Bin being emptied.
+//
 // Agents label their commits "[agent:<name>] ...". Undoing one compares each
 // tasks.md before and after that commit, and reverses only those task
 // changes on top of the files as they are now. If a task the agent touched
@@ -24,10 +30,10 @@ export const undoMessage = (commit) => `Undo agent change ${commit.sha.slice(0, 
 export async function recentAgentChanges(store, limit = 30) {
   const commits = await store.recentCommits(100);
   const undone = new Set();
-  for (const c of commits) { const m = c.message.match(UNDO_RE); if (m) undone.add(m[1]); }
+  for (const c of commits) { const m = (c.message || '').match(UNDO_RE); if (m) undone.add(m[1]); }
   const out = [];
   for (const c of commits) {
-    const first = c.message.split('\n')[0];
+    const first = (c.message || '').split('\n')[0];
     const m = first.match(AGENT_RE);
     if (!m) continue;
     out.push({ sha: c.sha, agent: m[1], subject: first.replace(AGENT_RE, ''), date: c.date,
@@ -55,11 +61,22 @@ function index(doc) {
 }
 
 const sectionNamed = (doc, name) => doc.sections.find((s) => (s.name || null) === (name || null));
-function ensureSection(doc, name, description = '') {
+/** Find a section, or recreate it where it was in `before` (after the section that preceded it). */
+function ensureSection(doc, name, before) {
   let s = sectionNamed(doc, name);
-  if (!s) { s = { name, items: [], description }; doc.sections.push(s); }
+  if (s) return s;
+  const order = before.sections.map((x) => x.name || null);
+  const was = sectionNamed(before, name);
+  s = { name, items: [], description: was?.description || '' };
+  let at = doc.sections.length;
+  for (let i = order.indexOf(name || null) - 1; i >= 0; i--) {
+    const j = doc.sections.findIndex((x) => (x.name || null) === order[i]);
+    if (j >= 0) { at = j + 1; break; }
+  }
+  doc.sections.splice(Math.max(at, 1), 0, s);
   return s;
 }
+const heading = (doc) => (doc.preamble[0] && /^#\s/.test(doc.preamble[0]) ? doc.preamble[0] : '');
 
 /**
  * Reverse the change from beforeText to afterText on currentText.
@@ -75,7 +92,7 @@ export function revertText(beforeText, afterText, currentText) {
   const remove = (hit) => { hit.section.items.splice(hit.section.items.indexOf(hit.task), 1); changed = true; };
   const insertLikeBefore = (b) => {
     // Put the task back after the task that preceded it before, if still there.
-    const sec = ensureSection(cur, b.section.name, sectionNamed(before, b.section.name)?.description || '');
+    const sec = ensureSection(cur, b.section.name, before);
     const tasks = b.section.items.filter((t) => t.kind === 'task');
     let at = 0;
     for (let i = tasks.indexOf(b.task) - 1; i >= 0; i--) {
@@ -105,6 +122,21 @@ export function revertText(beforeText, afterText, currentText) {
     }
   }
 
+  // Settings (front matter, e.g. a binned project's deleted/from) and the "# Name" heading.
+  if ((before.frontMatter || '') !== (after.frontMatter || '')) {
+    if ((cur.frontMatter || '') !== (after.frontMatter || '')) conflicts.push('the project settings');
+    else { cur.frontMatter = before.frontMatter; changed = true; }
+  }
+  const hb = heading(before), ha = heading(after);
+  if (hb !== ha) {
+    if (heading(cur) !== ha) conflicts.push('the project name');
+    else {
+      if (ha) cur.preamble.shift();
+      if (hb) cur.preamble.unshift(hb);
+      changed = true;
+    }
+  }
+
   // Project and section descriptions.
   const pb = projectDescription(before), pa = projectDescription(after);
   if (pb !== pa) {
@@ -125,10 +157,32 @@ export function revertText(beforeText, afterText, currentText) {
       changed = true;
     }
   }
+  // Section order.
+  const names = (doc) => doc.sections.map((x) => x.name).filter(Boolean);
+  const inAll = (n) => sectionNamed(before, n) && sectionNamed(after, n);
+  const ob = names(before).filter(inAll), oa = names(after).filter(inAll);
+  if (ob.join('\n') !== oa.join('\n')) {
+    const oc = names(cur).filter((n) => oa.includes(n));
+    if (oc.join('\n') !== oa.join('\n')) conflicts.push('the section order');
+    else {
+      const slots = cur.sections.map((x, i) => (x.name && oa.includes(x.name) ? i : -1)).filter((i) => i >= 0);
+      const secs = ob.map((n) => sectionNamed(cur, n));
+      slots.forEach((slot, k) => { cur.sections[slot] = secs[k]; });
+      changed = true;
+    }
+  }
+
+  // Sections the agent removed come back, even when they were empty.
+  for (const sb of before.sections) {
+    if (!sb.name || sectionNamed(after, sb.name) || sectionNamed(cur, sb.name)) continue;
+    ensureSection(cur, sb.name, before);
+    changed = true;
+  }
   return { text: serializeFile(cur), changed, conflicts };
 }
 
 const isTasksFile = (p) => p === 'tasks.md' || p.endsWith('/tasks.md');
+const projectLabel = (p) => (p.replace(/\/?tasks\.md$/, '') || 'the top folder').split('/').join(' / ');
 const sameDoc = (x, y) => serializeFile(parseFile(x)) === serializeFile(parseFile(y));
 
 /**
@@ -140,24 +194,32 @@ export async function undoAgentChange(store, commit) {
   const head = await store.headSha();
   const files = info.files.filter((f) => isTasksFile(f.path));
   if (!files.length) throw new UndoRefused('That change did not touch any task lists, so there is nothing to undo here.');
-  if (files.some((f) => f.status === 'renamed')) throw new UndoRefused('That change moved or renamed a project. Undo can only reverse task changes, so please move it back by hand.');
 
   const changes = [];
   const conflicts = [];
   for (const f of files) {
-    const [beforeText, afterText, curText] = await Promise.all([
-      f.status === 'added' ? null : store.readAt(f.path, info.parent),
+    const old = f.status === 'renamed' && f.previous ? f.previous : f.path;
+    const [beforeText, afterText, curText, curOld] = await Promise.all([
+      f.status === 'added' ? null : store.readAt(old, info.parent),
       f.status === 'removed' ? null : store.readAt(f.path, commit.sha),
       store.readAt(f.path, head),
+      old !== f.path ? store.readAt(old, head) : null,
     ]);
-    const where = f.path.replace(/\/?tasks\.md$/, '') || 'the top folder';
+    const where = projectLabel(f.path);
     if (f.status === 'added') {               // the agent created this project
       if (curText == null) continue;
       if (!sameDoc(curText, afterText)) { conflicts.push(`${where} (changed since)`); continue; }
       changes.push({ path: f.path, delete: true });
     } else if (f.status === 'removed') {      // the agent deleted this project
-      if (curText != null) { conflicts.push(`${where} (exists again)`); continue; }
+      if (curText != null) { if (!sameDoc(curText, beforeText)) conflicts.push(`${where} (exists again)`); continue; }
       changes.push({ path: f.path, text: beforeText });
+    } else if (old !== f.path) {              // the agent renamed or moved it (or put it in the Bin)
+      if (curText == null && curOld != null && sameDoc(curOld, beforeText)) continue; // already back
+      if (curText == null) { conflicts.push(`${where} (moved or deleted since)`); continue; }
+      if (curOld != null) { conflicts.push(`${projectLabel(old)} (exists again)`); continue; }
+      const r = revertText(beforeText, afterText, curText);
+      conflicts.push(...r.conflicts.map((t) => `"${t}" in ${where}`));
+      changes.push({ path: old, text: r.text }, { path: f.path, delete: true });
     } else {
       if (curText == null) { conflicts.push(`${where} (deleted since)`); continue; }
       const r = revertText(beforeText, afterText, curText);
@@ -165,6 +227,8 @@ export async function undoAgentChange(store, commit) {
       if (r.changed) changes.push({ path: f.path, text: r.text });
     }
   }
+  const paths = changes.map((c) => c.path);
+  if (new Set(paths).size !== paths.length) conflicts.push('two projects that now share a folder');
   if (conflicts.length) {
     throw new UndoRefused(`Can't undo this safely, because ${conflicts.length === 1 ? 'this was' : 'these were'} changed again after the agent: ${conflicts.join(', ')}. Nothing was changed.`);
   }

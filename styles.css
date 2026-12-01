@@ -604,3 +604,8 @@ body.format-bad #menuBtn::after { content: ''; position: absolute; top: 6px; rig
 #sidebarResizer:hover::after, body.resizing #sidebarResizer::after { background: var(--accent); }
 body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
 @media (max-width: 760px) { #sidebarResizer { display: none; } }
+
+/* Dropping a task on the sidebar (desktop) */
+.nav-item.drop-target { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
+.drag-ghost.over-nav { width: 240px !important; padding-left: 10px !important; opacity: .92; }
+.drag-ghost.over-nav .meta, .drag-ghost.over-nav .desc { display: none; }

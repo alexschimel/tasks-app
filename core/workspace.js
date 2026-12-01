@@ -80,7 +80,8 @@ export function applyOp(doc, op, liveId = null) {
     case 'add': {
       const task = makeTask({ ...clone(op.fields), ...(liveId ? { id: liveId } : {}) });
       const parent = op.parent ? findByMatch(doc, op.parent) : null;
-      (parent ? parent.task.subtasks : sectionOf(doc, op.section).items).push(task);
+      const list = parent ? parent.task.subtasks : sectionOf(doc, op.section).items;
+      if (op.top) list.unshift(task); else list.push(task);
       return task;
     }
     case 'update': {
@@ -99,7 +100,8 @@ export function applyOp(doc, op, liveId = null) {
       if (!hit) return null;
       hit.list.splice(hit.index, 1);
       if (op.modified) hit.task.modified = op.modified;
-      sectionOf(doc, op.section).items.push(hit.task);
+      const items = sectionOf(doc, op.section).items;
+      if (op.top) items.unshift(hit.task); else items.push(hit.task);
       return hit.task;
     }
     case 'reorder': {
@@ -491,14 +493,14 @@ export class Workspace {
   }
 
   /** Move a task to another project and/or section. */
-  async moveTask(fromProject, id, toProject, toSection = null) {
+  async moveTask(fromProject, id, toProject, toSection = null, { top = false } = {}) {
     const hit = this.liveHit(fromProject, id);
     const match = matchOf(this.doc(fromProject), hit.task, hit.section);
-    if (fromProject === toProject) return this.run({ kind: 'moveWithin', project: fromProject, match, section: toSection || null, modified: stamp() }, id);
+    if (fromProject === toProject) return this.run({ kind: 'moveWithin', project: fromProject, match, section: toSection || null, modified: stamp(), ...(top ? { top } : {}) }, id);
     const fields = { ...pickFields(hit.task), modified: stamp() };
     // Remove locally first so the id is free for the copy in the new project.
     const del = this.run({ kind: 'delete', project: fromProject, match }, id);
-    const add = this.run({ kind: 'add', project: toProject, section: toSection || null, fields }, id);
+    const add = this.run({ kind: 'add', project: toProject, section: toSection || null, fields, ...(top ? { top } : {}) }, id);
     await Promise.all([del, add]);
     return this.locate(id)?.task || null;
   }

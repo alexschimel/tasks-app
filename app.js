@@ -1536,6 +1536,7 @@ function startDrag() {
   d.active = true;
   const r = d.li.getBoundingClientRect();
   d.offset = d.y - r.top;
+  d.ghostLeft = r.left + 'px';
   const ghost = d.li.cloneNode(true);
   ghost.classList.add('drag-ghost');
   ghost.style.width = r.width + 'px';
@@ -1563,7 +1564,7 @@ function autoScroll() {
   let v = 0;
   if (drag.y < r.top + edge) v = -Math.ceil((r.top + edge - drag.y) / 6);
   else if (drag.y > r.bottom - edge) v = Math.ceil((drag.y - (r.bottom - edge)) / 6);
-  if (v) { c.scrollTop += v; placeDragged(); }
+  if (v && drag.listDrag && !drag.nav) { c.scrollTop += v; placeDragged(); }
 }
 
 function placeDragged() {
@@ -1610,6 +1611,13 @@ function endDrag(commit) {
   // Swallow the click that follows the drop.
   window.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
   setTimeout(() => window.dispatchEvent(new Event('click')), 0);
+  clearTimeout(d.openTimer);
+  $('#nav').querySelectorAll('.drop-target').forEach((x) => x.classList.remove('drop-target'));
+  if (d.nav || !d.listDrag) {
+    if (commit && d.nav) dropOnNav(d);
+    renderMain();
+    return;
+  }
   // The new parent: the nearest row above that is one level up.
   let parentId = null;
   if (d.depth > 0) {
@@ -1639,20 +1647,86 @@ function onDragMove(e) {
   }
   d.y = e.clientY;
   d.x = e.clientX;
-  placeDragged();
+  if (e.pointerType === 'mouse' && overNav(d)) return;
+  if (d.listDrag) placeDragged();
+  else d.ghost.style.top = (d.y - d.offset) + 'px';
+}
+
+// Desktop: drop a task on a project in the sidebar to move it there (to the
+// top), or on Do ASAP / Priority 1 / Follow up to set that on it.
+const NAV_DROPS = { asap: 'Do ASAP', p1: 'Priority 1', followup: 'Follow up' };
+function overNav(d) {
+  const el = document.elementFromPoint(d.x, d.y);
+  const item = el?.closest('#nav .nav-item');
+  const key = item && (item.dataset.project != null ? 'p:' + item.dataset.project : NAV_DROPS[item.dataset.view] ? 'v:' + item.dataset.view : null);
+  if (key !== d.nav) {
+    $('#nav').querySelectorAll('.drop-target').forEach((x) => x.classList.remove('drop-target'));
+    clearTimeout(d.openTimer);
+    d.nav = key;
+  }
+  if (key) item.classList.add('drop-target');
+  // Hovering a collapsed project's arrow opens its sub-projects.
+  const tw = el?.closest('.twisty:not(.open)');
+  if (tw && !d.openTimer) {
+    d.openTimer = setTimeout(() => {
+      d.openTimer = null;
+      if (drag !== d) return;
+      state.collapsed.delete(tw.dataset.toggle);
+      LS.set('todo.collapsed', JSON.stringify([...state.collapsed]));
+      renderSidebar();
+      overNav(d);
+    }, 350);
+  } else if (!tw) { clearTimeout(d.openTimer); d.openTimer = null; }
+  d.ghost.classList.toggle('over-nav', !!key);
+  if (key) {
+    // Beside the pointer, so the highlighted target stays readable.
+    d.ghost.style.top = (d.y + 14) + 'px';
+    d.ghost.style.left = (d.x + 18) + 'px';
+  } else d.ghost.style.left = d.ghostLeft;
+  return !!key;
+}
+
+function dropOnNav(d) {
+  const hit = ws.locate(d.id);
+  if (!hit) return;
+  const { task, project, section } = hit;
+  const [kind, value] = [d.nav.slice(0, 1), d.nav.slice(2)];
+  if (kind === 'p') {
+    const fromSection = section.name || null;
+    write(() => ws.moveTask(project, task.id, value, null, { top: true }));
+    toast(`Moved to ${projName(value)}`, { label: 'Undo', run: () => write(() => ws.moveTask(value, task.id, project, fromSection)) });
+    return;
+  }
+  const undo = (changes) => ({ label: 'Undo', run: () => write(() => ws.updateTask(project, task.id, changes)) });
+  if (value === 'asap' && task.urgency !== 1) {
+    const was = task.urgency || null;
+    write(() => ws.updateTask(project, task.id, { urgency: 1 }));
+    toast(`Set to ${URGENCY[1]}`, undo({ urgency: was }));
+  } else if (value === 'p1' && task.priority !== 1) {
+    const was = task.priority;
+    write(() => ws.updateTask(project, task.id, { priority: 1 }));
+    toast('Set to Priority 1', undo({ priority: was }));
+  } else if (value === 'followup' && !task.labels.some(isFollowUp)) {
+    const was = [...task.labels];
+    write(() => ws.updateTask(project, task.id, { labels: [...task.labels, followUpLabel()] }));
+    toast('Added Follow up', undo({ labels: was }));
+  }
 }
 const onDragUp = () => drag && endDrag(true);
 const onDragCancel = () => drag && endDrag(false);
 
 $('#content').addEventListener('pointerdown', (e) => {
-  if (state.view.type !== 'project' || drag || e.button > 0) return;
+  if (drag || e.button > 0) return;
+  // Reordering is for project lists; elsewhere (desktop) a task can still be dropped on the sidebar.
+  const listDrag = state.view.type === 'project';
+  if (!listDrag && (e.pointerType !== 'mouse' || state.view.type === 'bin')) return;
   const li = e.target.closest('.task');
-  if (!li || e.target.closest('.check, .row-actions')) return;
+  if (!li || !li.dataset.id || e.target.closest('.check, .row-actions')) return;
   if (e.pointerType === 'mouse') e.preventDefault(); // no text selection while dragging
   let fromNext = li.nextElementSibling;
   while (fromNext && Number(fromNext.dataset.depth || 0) > Number(li.dataset.depth || 0)) fromNext = fromNext.nextElementSibling;
   drag = { li, id: li.dataset.id, project: li.dataset.project, pointer: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX,
-    fromUl: li.parentNode, before0: fromNext && fromNext.dataset.depth === li.dataset.depth ? fromNext.dataset.id : null, active: false };
+    listDrag, fromUl: li.parentNode, before0: fromNext && fromNext.dataset.depth === li.dataset.depth ? fromNext.dataset.id : null, active: false };
   if (e.pointerType !== 'mouse') drag.hold = setTimeout(() => drag && !drag.active && startDrag(), HOLD_MS);
   document.addEventListener('pointermove', onDragMove);
   document.addEventListener('pointerup', onDragUp);

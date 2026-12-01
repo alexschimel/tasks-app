@@ -80,7 +80,12 @@ on top, so nothing is silently overwritten.
 In a project, long-press a task on the phone (or press and drag with a
 mouse) and drag it up or down, or into another section. Drag it right to
 make it a subtask of the task above, or left to take it out; its own
-subtasks move with it. The order is the
+subtasks move with it.
+
+On a computer you can also drag a task (from any list) onto the sidebar:
+onto a project to move it there (to the top, with its subtasks; hovering a
+collapsed project's arrow opens it), or onto Do ASAP, Priority 1 or Follow
+up to set that on the task. Each drop has Undo in its message. The order is the
 order of the lines in tasks.md.
 
 ## Search

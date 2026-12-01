@@ -321,11 +321,11 @@ function renderSidebar() {
     const open = !state.collapsed.has(n.path);
     const active = v.type === 'project' && v.path === n.path;
     const f = flagOf(n.path, !open);
-    const pc = f.p < 4 ? ` p${f.p}` : '';
+    const pc = f.p === 1 ? ' p1' : '';
     const twisty = n.children.length
       ? `<span class="twisty${pc} ${open ? 'open' : ''}" data-toggle="${esc(n.path)}">${I.chev}</span>`
       : `<span class="hash${pc}">#</span>`;
-    const asap = f.asap ? `<span class="nav-asap" title="${esc(URGENCY[1])}">${I.urgency}</span>` : '';
+    const asap = `<span class="nav-asap"${f.asap ? ` title="${esc(URGENCY[1])}">${I.urgency}` : '>'}</span>`;
     return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}${asap}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="nav-more" data-project-menu="${esc(n.path)}" role="button" aria-label="Project options">${I.more}</span></button>`
       + (open ? tree(n.children, depth + 1) : '');
   }).join('');

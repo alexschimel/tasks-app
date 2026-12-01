@@ -121,16 +121,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .nav-item .glyph { color: var(--muted); }
 .nav-item.active .glyph { color: var(--accent); }
-.nav-item .hash { color: var(--faint); width: 20px; text-align: center; font-weight: 600; }
+.nav-item .hash { color: var(--faint); width: 20px; text-align: center; font-weight: 800; }
 .twisty { width: 20px; height: 20px; display: grid; place-items: center; color: var(--faint); border-radius: 4px; margin-left: -4px; }
 .twisty svg { width: 14px; height: 14px; transition: transform .15s; }
 .twisty.open svg { transform: rotate(90deg); }
 .twisty:hover { background: var(--hover); }
 .nav-item :is(.hash, .twisty).p1 { color: var(--p1); }
-.nav-item :is(.hash, .twisty).p2 { color: var(--p2); }
-.nav-item :is(.hash, .twisty).p3 { color: var(--p3); }
-.nav-item .twisty:is(.p1, .p2, .p3) svg { stroke-width: 2.6; }
-.nav-asap { display: grid; place-items: center; width: 16px; margin: 0 -4px 0 -6px; color: var(--u1); }
+.nav-item .twisty.p1 svg { stroke-width: 2.6; }
+.nav-asap { display: grid; place-items: center; flex: none; width: 15px; margin: 0 -2px 0 -12px; color: var(--u1); }
 .nav-asap svg { width: 15px; height: 15px; }
 .nav-head {
   display: flex;

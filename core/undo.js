@@ -1,7 +1,7 @@
 // Undo one commit made by an AI agent, at the level of tasks.
 //
 // Undoable: tasks added, edited, completed, moved (between sections or
-// projects), deleted or binned; sections added, renamed, deleted or binned
+// projects), deleted or binned, made a subtask or a task again; sections added, renamed, deleted or binned
 // (they come back in their old place, with their description); project and
 // section descriptions; task and section order; projects created, renamed, moved, deleted or moved
 // to the Bin (whole folders, file by file); the Bin being emptied.
@@ -12,7 +12,7 @@
 // was changed again since, nothing is written and the undo is refused, so
 // later edits are never overwritten and no Git merge is ever needed.
 
-import { parseFile, serializeFile, formatTaskLine, projectDescription, setProjectDescription } from './format.js';
+import { parseFile, serializeFile, formatTaskLine, projectDescription, setProjectDescription, findTask } from './format.js';
 
 export const AGENT_RE = /^\[agent:([^\]]+)\]\s*/i;
 const UNDO_RE = /^(?:\[app\]\s*)?Undo agent change ([0-9a-f]{7,40})\b/i;
@@ -47,18 +47,26 @@ export async function recentAgentChanges(store, limit = 30) {
 
 const block = (t) => formatTaskLine(t) + (t.description ? '\n' + t.description : '');
 
-/** Tasks keyed by title and occurrence: "Buy milk#0", "Buy milk#1"... */
+/**
+ * Tasks (subtasks included) keyed by title and occurrence in document order:
+ * "Buy milk#0", "Buy milk#1"... Each entry knows its section and parent key.
+ */
 function index(doc) {
   const seen = new Map();
   const map = new Map();
-  doc.sections.forEach((s) => s.items.forEach((t) => {
+  const walk = (list, s, parentKey) => list.forEach((t) => {
     if (t.kind !== 'task') return;
     const n = seen.get(t.title) || 0;
     seen.set(t.title, n + 1);
-    map.set(`${t.title}#${n}`, { task: t, section: s, block: block(t) });
-  }));
+    const key = `${t.title}#${n}`;
+    map.set(key, { task: t, section: s, parentKey, block: block(t) });
+    walk(t.subtasks || [], s, key);
+  });
+  doc.sections.forEach((s) => walk(s.items, s, null));
   return map;
 }
+const ownFields = (t) => { const { subtasks, id, kind, ...rest } = t; return rest; };
+const samePlace = (x, y) => (x.section.name || null) === (y.section.name || null) && x.parentKey === y.parentKey;
 
 const sectionNamed = (doc, name) => doc.sections.find((s) => (s.name || null) === (name || null));
 /** Find a section, or recreate it where it was in `before` (after the section that preceded it). */
@@ -89,36 +97,54 @@ export function revertText(beforeText, afterText, currentText) {
   const B = index(before), A = index(after), C = index(cur);
   const conflicts = [];
   let changed = false;
-  const remove = (hit) => { hit.section.items.splice(hit.section.items.indexOf(hit.task), 1); changed = true; };
-  const insertLikeBefore = (b) => {
-    // Put the task back after the task that preceded it before, if still there.
-    const sec = ensureSection(cur, b.section.name, before);
-    const tasks = b.section.items.filter((t) => t.kind === 'task');
+  const live = new Map([...C].map(([k, v]) => [k, v.task])); // key -> task now in cur
+  const remove = (task) => { const h = findTask(cur, task.id); if (h) { h.list.splice(h.index, 1); changed = true; } };
+  const keyOf = (map, task) => [...map].find(([, v]) => v.task === task)?.[0];
+  /** Put task back where entry b (from before) was: same section, same parent, after its old previous sibling. */
+  const insertLikeBefore = (b, task) => {
+    let list;
+    if (b.parentKey) {
+      const parent = live.get(b.parentKey);
+      if (!parent || !findTask(cur, parent.id)) return false;
+      list = parent.subtasks || (parent.subtasks = []);
+    } else list = ensureSection(cur, b.section.name, before).items;
+    const siblings = b.parentKey ? B.get(b.parentKey).task.subtasks : b.section.items;
+    const tasks = siblings.filter((t) => t.kind === 'task');
     let at = 0;
     for (let i = tasks.indexOf(b.task) - 1; i >= 0; i--) {
-      const j = sec.items.findIndex((t) => t.kind === 'task' && t.title === tasks[i].title);
+      const j = list.findIndex((t) => t.kind === 'task' && t.title === tasks[i].title);
       if (j >= 0) { at = j + 1; break; }
     }
-    sec.items.splice(at, 0, b.task);
+    list.splice(at, 0, task);
     changed = true;
+    return true;
   };
+  // Every task under `task` in cur must be one the agent added too (or we'd drop later work).
+  const onlyAgentChildren = (task) => (task.subtasks || []).every((st) => {
+    const k = keyOf(C, st);
+    return k && A.has(k) && !B.has(k) && A.get(k).block === C.get(k).block && onlyAgentChildren(st);
+  });
 
   for (const key of new Set([...B.keys(), ...A.keys()])) {
     const b = B.get(key), a = A.get(key), c = C.get(key);
-    if (b && a && b.block === a.block && (b.section.name || null) === (a.section.name || null)) continue;
+    if (b && a && b.block === a.block && samePlace(b, a)) continue;
     const title = (a || b).task.title;
     if (a && !b) {                                   // the agent added it: remove it
-      if (!c) continue;
-      if (c.block !== a.block) { conflicts.push(title); continue; }
-      remove(c);
+      if (!c || !findTask(cur, c.task.id)) continue;
+      if (c.block !== a.block || !onlyAgentChildren(c.task)) { conflicts.push(title); continue; }
+      remove(c.task);
     } else if (b && !a) {                            // the agent deleted it: put it back
       if (c) { if (c.block !== b.block) conflicts.push(title); continue; }
-      insertLikeBefore(b);
+      const task = { ...b.task, subtasks: [] };      // its subtasks come back one by one
+      if (!insertLikeBefore(b, task)) { conflicts.push(title); continue; }
+      live.set(key, task);
     } else {                                         // the agent edited or moved it
-      if (!c || c.block !== a.block || (c.section.name || null) !== (a.section.name || null)) { conflicts.push(title); continue; }
-      const sameSection = (b.section.name || null) === (c.section.name || null);
-      if (sameSection) { c.section.items[c.section.items.indexOf(c.task)] = b.task; changed = true; }
-      else { remove(c); insertLikeBefore(b); }
+      if (!c || c.block !== a.block || !samePlace(c, a)) { conflicts.push(title); continue; }
+      if (c.block !== b.block) { Object.assign(c.task, ownFields(b.task)); changed = true; }
+      if (!samePlace(b, c)) {
+        remove(c.task);
+        if (!insertLikeBefore(b, c.task)) { conflicts.push(title); continue; }
+      }
     }
   }
 
@@ -157,21 +183,22 @@ export function revertText(beforeText, afterText, currentText) {
       changed = true;
     }
   }
-  // Task order within each section (an agent may only have reordered tasks).
+  // Task order within each list (a section's tasks, or a task's subtasks).
   const C2 = index(cur);
-  const keysIn = (map, name) => [...map].filter(([, v]) => (v.section.name || null) === (name || null)).map(([k]) => k);
-  for (const sb of before.sections) {
-    const sa = sectionNamed(after, sb.name);
-    if (!sa) continue;
-    const kb = keysIn(B, sb.name).filter((k) => keysIn(A, sb.name).includes(k));
-    const ka = keysIn(A, sb.name).filter((k) => kb.includes(k));
+  const groups = new Map(); // "section\u0000parentKey" -> true, for lists in before
+  for (const v of B.values()) groups.set(`${v.section.name || ''}\u0000${v.parentKey || ''}`, [v.section.name || null, v.parentKey]);
+  const keysIn = (map, name, pk) => [...map].filter(([, v]) => (v.section.name || null) === name && v.parentKey === pk).map(([k]) => k);
+  for (const [name, pk] of groups.values()) {
+    const inA = keysIn(A, name, pk);
+    const kb = keysIn(B, name, pk).filter((k) => inA.includes(k));
+    const ka = inA.filter((k) => kb.includes(k));
     if (kb.join('\n') === ka.join('\n')) continue;
-    const sc = sectionNamed(cur, sb.name);
-    const kc = sc ? keysIn(C2, sb.name).filter((k) => ka.includes(k)) : [];
-    if (kc.join('\n') !== ka.join('\n')) { conflicts.push(`the task order in ${sb.name || 'the project'}`); continue; }
-    const slots = kc.map((k) => sc.items.indexOf(C2.get(k).task));
+    const kc = keysIn(C2, name, pk).filter((k) => ka.includes(k));
+    if (kc.join('\n') !== ka.join('\n')) { conflicts.push(`the task order in ${pk ? pk.replace(/#\d+$/, '') : name || 'the project'}`); continue; }
+    const list = findTask(cur, C2.get(kc[0]).task.id).list;
+    const slots = kc.map((k) => list.indexOf(C2.get(k).task));
     const tasks = kb.map((k) => C2.get(k).task);
-    slots.forEach((slot, i) => { sc.items[slot] = tasks[i]; });
+    slots.forEach((slot, i) => { list[slot] = tasks[i]; });
     changed = true;
   }
 

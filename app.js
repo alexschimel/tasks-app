@@ -35,6 +35,7 @@ const I = {
   done: svg('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'),
   flagFill: svg('<path d="M5 21V4h11l-2 4 2 4H5" fill="currentColor"/>'),
   text: svg('<path d="M4 6h16M4 10h16M4 14h16M4 18h10"/>'),
+  subtask: svg('<path d="M6 4v10a3 3 0 0 0 3 3h9M15 14l3 3-3 3"/>'),
   moveTo: svg('<path d="M4 6h10M4 12h7M4 18h7M15 13l4 4-4 4M19 17h-6"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
@@ -323,7 +324,7 @@ function renderSidebar() {
     + `<div class="nav-gap"></div>` + item(v.type === 'bin', 'data-view="bin"', I.trash, 'Bin', ws.binItems().length);
 }
 
-function taskRow(task, project, { showProject = false, sectionName = null } = {}) {
+function taskRow(task, project, { showProject = false, sectionName = null, depth = 0, parentId = null } = {}) {
   const t = today();
   const meta = [];
   if (task.urgency) meta.push(`<span class="urg u${task.urgency}">${I.urgency}${URGENCY[task.urgency]}</span>`);
@@ -332,10 +333,13 @@ function taskRow(task, project, { showProject = false, sectionName = null } = {}
     meta.push(`<span class="due ${cls}">${I.cal}${esc(dueLabel(task.due))}</span>`);
   }
   for (const l of task.labels) meta.push(`<span class="label ${isFollowUp(l) ? 'follow' : ''}">${esc(l)}</span>`);
+  if (depth === 0 && task.subtasks?.length && state.view.type !== 'project') {
+    meta.push(`<span class="subcount">${I.subtask}${task.subtasks.filter((t) => t.done).length}/${task.subtasks.length}</span>`);
+  }
   if (showProject) meta.push(`<span class="proj">${esc(projName(project))}${sectionName ? ' / ' + esc(sectionName) : ''}</span>`);
   const firstLine = task.description ? task.description.split('\n').find((l) => l.trim()) || '' : '';
   const cls = ['task', 'p' + task.priority, task.done ? 'done' : '', state.completing.has(task.id) ? 'completing' : ''].join(' ');
-  return `<li class="${cls}" data-id="${task.id}" data-project="${esc(project)}">
+  return `<li class="${cls}" data-id="${task.id}" data-project="${esc(project)}" data-depth="${depth}"${parentId ? ` data-parent="${parentId}"` : ''} style="--depth:${depth}">
     <button class="check" data-action="toggle" aria-label="${task.done ? 'Reopen' : 'Complete'} task">${I.check}</button>
     <div class="body" data-action="open">
       <div class="title">${esc(task.title)}</div>
@@ -390,12 +394,14 @@ function renderMain() {
     if (notes) html += `<div class="desc-block preamble" data-action="edit-project-desc">${esc(notes)}</div>`;
     doc.sections.forEach((s, i) => {
       const key = `${path}::${i}`;
-      const tasks = s.items.filter((t) => t.kind === 'task' && visible(t));
+      const rows = [];
+      const walk = (list, depth, parentId) => { for (const t of list) { if (t.kind !== 'task' || !visible(t)) continue; rows.push({ t, depth, parentId }); walk(t.subtasks || [], depth + 1, t.id); } };
+      walk(s.items, 0, null);
       const open = s.items.filter((t) => t.kind === 'task' && !t.done).length;
       html += `<section class="section" data-section="${i}">`;
       if (i > 0) html += `<div class="section-head"><span class="title">${esc(s.name)}</span><span class="count">${open || ''}</span><button class="icon" data-action="section-menu" aria-label="Section options">${I.more}</button></div>`;
       if (i > 0 && s.description) html += `<div class="desc-block section-desc" data-action="edit-section-desc">${esc(s.description)}</div>`;
-      html += `<ul class="tasks">${tasks.map((t) => taskRow(t, path)).join('')}</ul>`;
+      html += `<ul class="tasks">${rows.map((r) => taskRow(r.t, path, { depth: r.depth, parentId: r.parentId })).join('')}</ul>`;
       html += state.inlineAdd === key ? inlineAddForm(key) : `<button class="add-task" data-action="add-inline" data-key="${esc(key)}">${I.plus}Add task</button>`;
       html += '</section>';
     });
@@ -596,6 +602,7 @@ function locationLabel(project, sectionName) {
 }
 
 function openTask(id) {
+  if (sheet.id !== id) sheet.addingSub = null;
   sheet.id = id;
   sheet.draft = null;
   sheet.target = {
@@ -623,6 +630,21 @@ function refreshSheet() {
   drawTask(el);
 }
 
+/** The task sheet's list of subtasks, with a field to add one. */
+function subtaskCard(task) {
+  const subs = task.subtasks || [];
+  if (!subs.length && sheet.addingSub !== task.id) return '';
+  const done = subs.filter((t) => t.done).length;
+  return `<div class="card subtasks">
+    <div class="sub-head">${I.subtask}<span>Sub-tasks</span>${subs.length ? `<span class="count">${done}/${subs.length}</span>` : ''}</div>
+    ${subs.map((t) => `<div class="sub-row task p${t.priority} ${t.done ? 'done' : ''}" data-sub="${t.id}">
+      <button type="button" class="check" data-s="sub-toggle" aria-label="${t.done ? 'Reopen' : 'Complete'} sub-task">${I.check}</button>
+      <div class="sub-main" data-s="sub-open"><div class="title">${esc(t.title)}</div>${t.subtasks?.length ? `<div class="sub-meta">${I.subtask}${t.subtasks.filter((x) => x.done).length}/${t.subtasks.length}</div>` : ''}</div>
+    </div>`).join('')}
+    <form class="sub-add"><span class="plus">${I.plus}</span><input placeholder="Add sub-task" autocomplete="off" enterkeyhint="done"></form>
+  </div>`;
+}
+
 /** "Created 3 Nov 2026 · Modified 1 Dec 2026", read-only. */
 function stampLine(task) {
   const fmt = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -635,12 +657,14 @@ function stampLine(task) {
 function drawTask(el) {
   const hit = ws.locate(sheet.id);
   if (!hit) return closeSheet();
-  const { task, project, section } = hit;
+  const { task, project, section, parent } = hit;
   el.dataset.mode = 'view';
+  const typing = el.querySelector('.sub-add input')?.value || '';
   const t = today();
   const dueCls = task.due ? (task.due < t ? 'overdue' : task.due === t ? 'today' : 'set') : '';
   el.innerHTML = head('', { right: 'more' }) + `<div class="sheet-body">
     <div class="card">
+      ${parent ? `<button type="button" class="t-parent" data-s="parent">${I.subtask}<span>${esc(parent.title)}</span></button>` : ''}
       <div class="t-head task p${task.priority} ${task.done ? 'done' : ''}">
         <button type="button" class="check" data-s="toggle" aria-label="${task.done ? 'Reopen' : 'Complete'} task">${I.check}</button>
         <div class="t-main" data-s="edit-title">
@@ -656,16 +680,37 @@ function drawTask(el) {
       <div class="pills">
         <button type="button" class="pill" data-s="edit-desc">${I.text}${task.description ? 'Edit description' : 'Description'}</button>
         ${task.labels.length ? '' : `<button type="button" class="pill" data-s="labels">${I.tag}Labels</button>`}
+        ${task.subtasks?.length || sheet.addingSub === task.id ? '' : `<button type="button" class="pill" data-s="add-sub">${I.subtask}Sub-task</button>`}
         <button type="button" class="pill" data-s="move">${I.moveTo}Move to…</button>
       </div>
     </div>
+    ${subtaskCard(task)}
     ${stampLine(task)}
   </div>`;
+  const subInput = el.querySelector('.sub-add input');
+  if (subInput) {
+    subInput.value = typing;
+    if (sheet.addingSub === task.id) subInput.focus();
+    el.querySelector('.sub-add').onsubmit = (e) => {
+      e.preventDefault();
+      const q = parseQuickAdd(subInput.value);
+      if (!q.title) return;
+      subInput.value = '';
+      sheet.addingSub = task.id;
+      write(() => ws.addTask(project, { title: q.title, priority: q.priority, urgency: q.urgency, labels: q.labels, due: q.due }, null, task.id));
+    };
+    subInput.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); sheet.addingSub = null; subInput.value = ''; drawTask(el); } };
+  }
   el.onclick = (e) => {
     if (e.target.closest('a')) return;
     const a = e.target.closest('[data-s]');
     if (!a) return;
     const s = a.dataset.s;
+    const subId = a.closest('[data-sub]')?.dataset.sub;
+    if (s === 'sub-toggle' && subId) { const h = ws.locate(subId); if (h) write(() => ws.updateTask(project, subId, { done: !h.task.done })); return; }
+    if (s === 'sub-open' && subId) { openTask(subId); return; }
+    if (s === 'parent' && parent) { openTask(parent.id); return; }
+    if (s === 'add-sub') { sheet.addingSub = task.id; drawTask(el); return; }
     if (s === 'close') closeSheet();
     else if (s === 'toggle') { write(() => ws.updateTask(project, task.id, { done: !task.done })); }
     else if (s === 'edit-title') editText(el, 'title');
@@ -1022,6 +1067,11 @@ function quickAdd() {
     const a = e.target.closest('[data-s]');
     if (!a) return;
     const s = a.dataset.s;
+    const subId = a.closest('[data-sub]')?.dataset.sub;
+    if (s === 'sub-toggle' && subId) { const h = ws.locate(subId); if (h) write(() => ws.updateTask(project, subId, { done: !h.task.done })); return; }
+    if (s === 'sub-open' && subId) { openTask(subId); return; }
+    if (s === 'parent' && parent) { openTask(parent.id); return; }
+    if (s === 'add-sub') { sheet.addingSub = task.id; drawTask(el); return; }
     if (s === 'close') closeSheet();
     else if (s === 'ok') submitDraft();
     else if (s === 'date') datePicker();
@@ -1436,7 +1486,9 @@ $('#content').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.t
 
 // ---------------------------------------------------------------- drag to reorder
 // In a project, hold a task (long press on touch, or press and move with a
-// mouse) and drag it up or down, also into another section.
+// mouse) and drag it up or down, also into another section. Dragging right
+// or left while moving makes it a subtask of the task above, or takes it out.
+const INDENT = 28; // px per subtask level, as in the CSS
 let drag = null;
 const HOLD_MS = 350;
 
@@ -1457,6 +1509,13 @@ function startDrag() {
   document.body.appendChild(ghost);
   d.ghost = ghost;
   d.li.classList.add('drag-src');
+  // Its subtasks travel with it: hide their rows while dragging.
+  d.depth0 = Number(d.li.dataset.depth || 0);
+  d.depth = d.depth0;
+  d.kids = [];
+  for (let n = d.li.nextElementSibling; n && Number(n.dataset.depth || 0) > d.depth0; n = n.nextElementSibling) d.kids.push(n);
+  d.kids.forEach((k) => k.classList.add('drag-hidden'));
+  d.parent0 = d.li.dataset.parent || null;
   document.body.classList.add('dragging');
   if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
   d.timer = setInterval(autoScroll, 16);
@@ -1480,10 +1539,24 @@ function placeDragged() {
   let sec = sections[0];
   for (const s of sections) if (s.getBoundingClientRect().top <= d.y) sec = s;
   const ul = sec.querySelector('ul.tasks');
-  const rows = [...ul.children].filter((x) => x !== d.li);
+  const rows = [...ul.children].filter((x) => x !== d.li && !x.classList.contains('drag-hidden'));
   const before = rows.find((x) => { const b = x.getBoundingClientRect(); return d.y < b.top + b.height / 2; });
   if (before) { if (d.li.nextSibling !== before || d.li.parentNode !== ul) ul.insertBefore(d.li, before); }
   else if (ul.lastElementChild !== d.li) ul.appendChild(d.li);
+  // Depth: from the sideways movement, within what the neighbours allow.
+  const prev = visibleSibling(d.li, -1), next = visibleSibling(d.li, 1);
+  const max = prev ? Number(prev.dataset.depth || 0) + 1 : 0;
+  const min = next ? Math.min(Number(next.dataset.depth || 0), max) : 0;
+  const want = d.depth0 + Math.round((d.x - d.x0) / INDENT);
+  d.depth = Math.max(min, Math.min(max, want));
+  d.li.style.setProperty('--depth', d.depth);
+  d.ghost.style.setProperty('--depth', d.depth);
+}
+
+function visibleSibling(li, dir) {
+  let n = dir < 0 ? li.previousElementSibling : li.nextElementSibling;
+  while (n && n.classList.contains('drag-hidden')) n = dir < 0 ? n.previousElementSibling : n.nextElementSibling;
+  return n;
 }
 
 function endDrag(commit) {
@@ -1497,16 +1570,25 @@ function endDrag(commit) {
   clearInterval(d.timer);
   d.ghost.remove();
   d.li.classList.remove('drag-src');
+  d.kids.forEach((k) => k.classList.remove('drag-hidden'));
   document.body.classList.remove('dragging');
   // Swallow the click that follows the drop.
   window.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
   setTimeout(() => window.dispatchEvent(new Event('click')), 0);
-  const moved = d.li.parentNode !== d.fromUl || d.li.nextElementSibling !== d.fromNext;
+  // The new parent: the nearest row above that is one level up.
+  let parentId = null;
+  if (d.depth > 0) {
+    for (let n = visibleSibling(d.li, -1); n; n = visibleSibling(n, -1)) {
+      if (Number(n.dataset.depth || 0) === d.depth - 1) { parentId = n.dataset.id; break; }
+    }
+  }
+  const next = visibleSibling(d.li, 1);
+  const beforeId = next && Number(next.dataset.depth || 0) === d.depth ? next.dataset.id : null;
+  const moved = d.li.parentNode !== d.fromUl || beforeId !== d.before0 || parentId !== d.parent0;
   if (commit && moved) {
     const i = Number(d.li.closest('[data-section]').dataset.section);
     const section = ws.doc(d.project).sections[i]?.name || null;
-    const next = d.li.nextElementSibling;
-    write(() => ws.placeTask(d.project, d.id, section, next ? next.dataset.id : null));
+    write(() => ws.placeTask(d.project, d.id, section, beforeId, parentId));
   }
   renderMain();
 }
@@ -1517,10 +1599,11 @@ function onDragMove(e) {
   if (!d.active) {
     const far = Math.abs(e.clientY - d.y) > 8 || Math.abs(e.clientX - d.x) > 8;
     if (!far) return;
-    if (e.pointerType === 'mouse') { d.y = e.clientY; startDrag(); }
+    if (e.pointerType === 'mouse') { d.y = e.clientY; d.x = e.clientX; startDrag(); }
     else return endDrag(false); // a scroll, not a drag
   }
   d.y = e.clientY;
+  d.x = e.clientX;
   placeDragged();
 }
 const onDragUp = () => drag && endDrag(true);
@@ -1531,8 +1614,10 @@ $('#content').addEventListener('pointerdown', (e) => {
   const li = e.target.closest('.task');
   if (!li || e.target.closest('.check, .row-actions')) return;
   if (e.pointerType === 'mouse') e.preventDefault(); // no text selection while dragging
-  drag = { li, id: li.dataset.id, project: li.dataset.project, pointer: e.pointerId, x: e.clientX, y: e.clientY,
-    fromUl: li.parentNode, fromNext: li.nextElementSibling, active: false };
+  let fromNext = li.nextElementSibling;
+  while (fromNext && Number(fromNext.dataset.depth || 0) > Number(li.dataset.depth || 0)) fromNext = fromNext.nextElementSibling;
+  drag = { li, id: li.dataset.id, project: li.dataset.project, pointer: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX,
+    fromUl: li.parentNode, before0: fromNext && fromNext.dataset.depth === li.dataset.depth ? fromNext.dataset.id : null, active: false };
   if (e.pointerType !== 'mouse') drag.hold = setTimeout(() => drag && !drag.active && startDrag(), HOLD_MS);
   document.addEventListener('pointermove', onDragMove);
   document.addEventListener('pointerup', onDragUp);

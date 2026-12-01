@@ -32,6 +32,8 @@ Optional project description.
 - [ ] Renew passport !p1 !u2 @admin due:2026-12-01
   The description is indented under the task.
   It can hold any Markdown.
+  - [ ] A subtask
+    - [ ] Subtasks can nest
 - [x] Something already done
 
 ## Someday
@@ -54,6 +56,10 @@ Optional section description.
   section or project; not reordering). Tasks from before this feature have
   no `created:` date until one is set by hand. Shown read-only in the task
   view.
+- Indented lines under a task are its description, except indented
+  `- [ ]` / `- [x]` lines, which are subtasks (two more spaces per level,
+  after the description). A description line that would look like a
+  subtask is saved with a leading `\`.
 - `## Heading` starts a section. Other lines are left alone.
 - Text under `# Title` (before the first task or section) is the project
   description; text under `## Heading` (before its first task) is the
@@ -72,7 +78,9 @@ on top, so nothing is silently overwritten.
 ## Reordering
 
 In a project, long-press a task on the phone (or press and drag with a
-mouse) and drag it up or down, or into another section. The order is the
+mouse) and drag it up or down, or into another section. Drag it right to
+make it a subtask of the task above, or left to take it out; its own
+subtasks move with it. The order is the
 order of the lines in tasks.md.
 
 ## Bin

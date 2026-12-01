@@ -571,3 +571,23 @@ body.format-bad #menuBtn::after { content: ''; position: absolute; top: 6px; rig
 .bin-folder { width: 20px; height: 20px; display: grid; place-items: center; color: var(--muted); margin-top: 1px; }
 .bin-item .meta { gap: 4px 10px; }
 .bin-item .meta .proj { margin-left: 0; color: var(--muted); }
+
+/* Subtasks */
+.task[data-depth] { padding-left: calc(4px + var(--depth, 0) * 28px); }
+.drag-ghost { padding-left: calc(10px + var(--depth, 0) * 28px) !important; }
+.task.drag-hidden { display: none; }
+.meta .subcount { display: inline-flex; align-items: center; gap: 3px; }
+.meta .subcount svg, .sub-meta svg { width: 13px; height: 13px; }
+.t-parent { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 2px 2px 8px; max-width: 100%; }
+.t-parent svg { width: 15px; height: 15px; flex: none; }
+.t-parent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.subtasks { margin-top: 12px; padding-top: 6px; padding-bottom: 6px; }
+.sub-head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 600; padding: 6px 0 4px; }
+.sub-head svg { width: 16px; height: 16px; }
+.sub-head .count { margin-left: auto; font-weight: 400; }
+.sub-row { border-bottom: 1px solid var(--line); padding: 8px 0 !important; align-items: center; }
+.sub-main { flex: 1; min-width: 0; cursor: pointer; }
+.sub-meta { display: flex; align-items: center; gap: 3px; font-size: 12px; color: var(--muted); }
+.sub-add { display: flex; align-items: center; gap: 10px; padding: 8px 0 4px; }
+.sub-add .plus { width: 20px; display: grid; place-items: center; color: var(--accent); }
+.sub-add input { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 0; outline: none; }

@@ -20,7 +20,11 @@
 //
 // Rules:
 //   - Top-level "- [ ]" / "- [x]" lines are tasks ("*" bullets work too).
-//   - Indented lines right under a task are its description (kept verbatim).
+//   - Indented lines right under a task are its description (kept verbatim),
+//     except indented "- [ ]" lines: those are subtasks (and can have their
+//     own description and subtasks, indented two more spaces). A description
+//     line that would look like a subtask is saved with a leading "\".
+//     Description text comes before the subtasks.
 //   - "## Heading" starts a section. Anything else is kept as-is.
 //   - Text between "# Title" and the first task or section is the project's
 //     description; text between "## Section" and its first task is that
@@ -95,6 +99,7 @@ export function makeTask(fields = {}) {
     labels: [],
     due: null,
     description: '',
+    subtasks: [],
     created: null,
     modified: null,
     ...fields,
@@ -120,9 +125,7 @@ export function parseFile(text = '') {
 
   const finishTask = () => {
     if (task) {
-      const ind = task._desc.filter((l) => l.trim()).map((l) => l.match(/^\s*/)[0].length);
-      const cut = ind.length ? Math.min(...ind) : 0;
-      task.description = task._desc.map((l) => l.slice(cut)).join('\n').replace(/\s+$/, '');
+      splitBody(task, dedent(task._desc));
       delete task._desc;
     }
     task = null; pendingBlank = 0;
@@ -183,17 +186,52 @@ export function formatTaskLine(task) {
 }
 
 /** Serialize a model back to Markdown. */
+function dedent(lines) {
+  const ind = lines.filter((l) => l.trim()).map((l) => l.match(/^\s*/)[0].length);
+  const cut = ind.length ? Math.min(...ind) : 0;
+  return lines.map((l) => l.slice(cut));
+}
+
+/**
+ * The indented lines under a task: description text first, then subtasks
+ * ("- [ ]" lines at the first indent level, each with its own indented
+ * description and subtasks).
+ */
+function splitBody(task, lines) {
+  task.subtasks = [];
+  const first = lines.findIndex((l) => TASK_RE.test(l));
+  const desc = first < 0 ? lines.slice() : lines.slice(0, first);
+  if (first >= 0) {
+    let sub = null, buf = [];
+    const flush = () => { if (sub) { splitBody(sub, dedent(buf)); task.subtasks.push(sub); } buf = []; };
+    for (const l of lines.slice(first)) {
+      const m = l.match(TASK_RE);
+      if (m) { flush(); sub = makeTask({ done: m[1] !== ' ', ...parseTaskLine(m[2]) }); continue; }
+      if (!l.trim() || /^\s/.test(l)) buf.push(l);
+      else { desc.push(l); } // stray unindented text after subtasks stays in the description
+    }
+    flush();
+  }
+  task.description = unescapeTaskLines(desc.join('\n').replace(/\s+$/, ''));
+}
+const unescapeTaskLines = (text) => text.replace(/^\\(?=[-*+] \[)/gm, '');
+const escapeTaskLines = (text) => text.split('\n').map((l) => (TASK_RE.test(l) ? '\\' + l : l));
+
 export function serializeFile(doc) {
   const out = [];
   if (doc.frontMatter != null) out.push('---', doc.frontMatter, '---', '');
   if (doc.preamble.length) out.push(...doc.preamble, '');
+  const writeTask = (t, pad) => {
+    out.push(pad + formatTaskLine(t));
+    if (t.description && t.description.trim()) {
+      for (const l of escapeTaskLines(t.description.replace(/\s+$/, ''))) out.push(l.trim() === '' ? '' : pad + '  ' + l);
+    }
+    for (const st of t.subtasks || []) writeTask(st, pad + '  ');
+  };
   const writeItems = (items) => {
     for (const it of items) {
       if (it.kind === 'raw') { out.push(it.text); continue; }
-      out.push(formatTaskLine(it));
-      if (it.description && it.description.trim()) {
-        for (const l of it.description.replace(/\s+$/, '').split('\n')) out.push(l.trim() === '' ? '' : '  ' + l);
-      }
+      writeTask(it, '');
     }
   };
   doc.sections.forEach((s, idx) => {
@@ -246,17 +284,34 @@ export function newProjectFile(name) {
   return `# ${name}\n`;
 }
 
-/** All tasks in a doc, with their section name. */
-export function allTasks(doc) {
+/** Tasks of a section in document order, subtasks right after their parent: [{ task, parent, depth }]. */
+export function sectionTasks(section) {
   const res = [];
-  for (const s of doc.sections) for (const it of s.items) if (it.kind === 'task') res.push({ task: it, section: s });
+  const walk = (list, parent, depth) => { for (const t of list) if (t.kind === 'task') { res.push({ task: t, parent, depth }); walk(t.subtasks || [], t, depth + 1); } };
+  walk(section.items, null, 0);
   return res;
 }
 
+/** All tasks in a doc (subtasks included), with their section and parent task. */
+export function allTasks(doc) {
+  const res = [];
+  for (const s of doc.sections) for (const x of sectionTasks(s)) res.push({ task: x.task, section: s, parent: x.parent, depth: x.depth });
+  return res;
+}
+
+/** { section, list (the array holding it), index, task, parent } or null. */
 export function findTask(doc, id) {
   for (const s of doc.sections) {
-    const idx = s.items.findIndex((it) => it.id === id);
-    if (idx >= 0) return { section: s, index: idx, task: s.items[idx] };
+    const hit = findIn(s.items, id, null);
+    if (hit) return { section: s, ...hit };
+  }
+  return null;
+}
+function findIn(list, id, parent) {
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    if (t.id === id) return { list, index: i, task: t, parent };
+    if (t.subtasks?.length) { const h = findIn(t.subtasks, id, t); if (h) return h; }
   }
   return null;
 }

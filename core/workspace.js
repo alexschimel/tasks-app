@@ -9,7 +9,7 @@
 // of the file, so edits made offline, or on another device in the meantime,
 // are merged instead of one side overwriting the other.
 
-import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
+import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, sectionTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
 
 export const TASKS_FILE = 'tasks.md';
 export const INBOX = 'Inbox';
@@ -33,10 +33,11 @@ export const binOrigin = (heading) => {
 const fileOf = (project) => `${project}/${TASKS_FILE}`;
 const cleanName = (name) => String(name).replace(/[\/\\:*?"<>|#]+/g, '-').replace(/\s+/g, ' ').trim();
 const defaultText = (project) => (project === INBOX ? '# Inbox\n' : project === BIN ? BIN_TEXT : newProjectFile(project.split('/').pop()));
-const TASK_FIELDS = ['title', 'done', 'priority', 'urgency', 'labels', 'due', 'description', 'created', 'modified', 'deleted'];
+const TASK_FIELDS = ['title', 'done', 'priority', 'urgency', 'labels', 'due', 'description', 'created', 'modified', 'deleted', 'subtasks'];
 /** Today's date (local time) for the created:/modified: stamps. */
 const stamp = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
-const pickFields = (t) => Object.fromEntries(TASK_FIELDS.filter((k) => t[k] !== undefined).map((k) => [k, Array.isArray(t[k]) ? [...t[k]] : t[k]]));
+const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
+const pickFields = (t) => Object.fromEntries(TASK_FIELDS.filter((k) => t[k] !== undefined).map((k) => [k, k === 'subtasks' ? clone(t[k]) : Array.isArray(t[k]) ? [...t[k]] : t[k]]));
 
 /** A network problem (worth retrying later) rather than a real error. */
 export const isNetworkError = (e) => !e.conflict && (!e.status || e.status >= 500 || e.status === 408 || e.status === 429);
@@ -51,24 +52,22 @@ function sectionOf(doc, name, create = true) {
 }
 
 /** How to find a task again in a fresh copy of its file. */
+// Tasks (subtasks included) are matched by section, title and which of the
+// same-titled tasks of that section it is, in document order.
 function matchOf(doc, task, section) {
-  const same = section.items.filter((t) => t.kind === 'task' && t.title === task.title);
+  const same = sectionTasks(section).filter((x) => x.task.title === task.title).map((x) => x.task);
   return { title: task.title, section: section.name || null, nth: Math.max(0, same.indexOf(task)) };
 }
 
 function findByMatch(doc, m) {
   const s = doc.sections.find((x) => (x.name || null) === m.section);
-  if (s) {
-    const same = s.items.filter((t) => t.kind === 'task' && t.title === m.title);
-    const task = same[m.nth] || same[0];
-    if (task) return { section: s, index: s.items.indexOf(task), task };
-  }
-  for (const sec of doc.sections) {
-    const i = sec.items.findIndex((t) => t.kind === 'task' && t.title === m.title);
-    if (i >= 0) return { section: sec, index: i, task: sec.items[i] };
-  }
-  return null;
+  let task = null;
+  if (s) { const same = sectionTasks(s).filter((x) => x.task.title === m.title); task = (same[m.nth] || same[0])?.task; }
+  if (!task) task = allTasks(doc).find((x) => x.task.title === m.title)?.task;
+  return task ? findTask(doc, task.id) : null;
 }
+
+const isInside = (task, maybeChild) => (task.subtasks || []).some((t) => t === maybeChild || isInside(t, maybeChild));
 
 /**
  * Apply one operation to a doc. With liveId the task is found by its id
@@ -79,8 +78,9 @@ export function applyOp(doc, op, liveId = null) {
   const find = () => (liveId ? findTask(doc, liveId) : null) || (op.match ? findByMatch(doc, op.match) : null);
   switch (op.kind) {
     case 'add': {
-      const task = makeTask({ ...op.fields, ...(liveId ? { id: liveId } : {}) });
-      sectionOf(doc, op.section).items.push(task);
+      const task = makeTask({ ...clone(op.fields), ...(liveId ? { id: liveId } : {}) });
+      const parent = op.parent ? findByMatch(doc, op.parent) : null;
+      (parent ? parent.task.subtasks : sectionOf(doc, op.section).items).push(task);
       return task;
     }
     case 'update': {
@@ -91,13 +91,13 @@ export function applyOp(doc, op, liveId = null) {
     }
     case 'delete': {
       const hit = find();
-      if (hit) hit.section.items.splice(hit.index, 1);
+      if (hit) hit.list.splice(hit.index, 1);
       return null;
     }
     case 'moveWithin': {
       const hit = find();
       if (!hit) return null;
-      hit.section.items.splice(hit.index, 1);
+      hit.list.splice(hit.index, 1);
       if (op.modified) hit.task.modified = op.modified;
       sectionOf(doc, op.section).items.push(hit.task);
       return hit.task;
@@ -105,7 +105,7 @@ export function applyOp(doc, op, liveId = null) {
     case 'reorder': {
       const hit = find();
       if (!hit) return null;
-      const items = hit.section.items;
+      const items = hit.list;
       let j = hit.index;
       do { j += op.delta; } while (j >= 0 && j < items.length && items[j].kind !== 'task');
       if (j < 0 || j >= items.length) return hit.task;
@@ -114,14 +114,17 @@ export function applyOp(doc, op, liveId = null) {
       return hit.task;
     }
     case 'place': {
-      // Put a task just before another one (or at the end of a section).
+      // Put a task just before another one, or at the end of a section or of
+      // a parent task's subtasks.
       const hit = find();
       if (!hit) return null;
-      hit.section.items.splice(hit.index, 1);
-      const target = sectionOf(doc, op.section);
+      const parent = op.parent ? findByMatch(doc, op.parent) : null;
+      if (op.parent && (!parent || parent.task === hit.task || isInside(hit.task, parent.task))) return hit.task;
+      hit.list.splice(hit.index, 1);
+      const target = parent ? parent.task.subtasks : sectionOf(doc, op.section).items;
       const anchor = op.before ? findByMatch(doc, op.before) : null;
-      if (anchor && anchor.section === target) target.items.splice(anchor.index, 0, hit.task);
-      else target.items.push(hit.task);
+      if (anchor && anchor.list === target) target.splice(anchor.index, 0, hit.task);
+      else target.push(hit.task);
       return hit.task;
     }
     case 'addSection': sectionOf(doc, op.name); return null;
@@ -393,16 +396,21 @@ export class Workspace {
     return hit;
   }
 
-  addTask(project, fields, sectionName = null) {
+  /** Add a task, or with parentId a subtask of that task. */
+  addTask(project, fields, sectionName = null, parentId = null) {
     const id = fields.id || makeTask().id;
     const today = stamp();
-    return this.run({ kind: 'add', project, section: sectionName || null, fields: pickFields(makeTask({ created: today, modified: today, ...fields })) }, id);
+    const parent = parentId ? this.liveHit(project, parentId) : null;
+    return this.run({ kind: 'add', project, section: parent ? parent.section.name || null : sectionName || null,
+      ...(parent ? { parent: matchOf(this.doc(project), parent.task, parent.section) } : {}),
+      fields: pickFields(makeTask({ created: today, modified: today, ...fields })) }, id);
   }
 
   updateTask(project, id, changes) {
     const hit = this.liveHit(project, id);
     const c = pickFields(changes);
     delete c.created; // set once, when the task is added
+    delete c.subtasks; // subtasks change through their own operations
     c.modified = stamp();
     return this.run({ kind: 'update', project, match: matchOf(this.doc(project), hit.task, hit.section), changes: c }, id);
   }
@@ -444,7 +452,10 @@ export class Workspace {
 
   /** Move every completed task of a project to the Bin. Returns how many. */
   async binCompleted(project) {
-    const ids = allTasks(this.doc(project)).filter((x) => x.task.done).map((x) => x.task.id);
+    // Completed tasks, with their subtasks; and completed subtasks of open tasks.
+    const ids = [];
+    const walk = (list) => { for (const t of list) { if (t.kind !== 'task') continue; if (t.done) ids.push(t.id); else walk(t.subtasks || []); } };
+    for (const sec of this.doc(project).sections) walk(sec.items);
     if (ids.length) await this.binTasks(project, ids);
     return ids.length;
   }
@@ -501,15 +512,21 @@ export class Workspace {
    * Drag and drop: put a task in a section of its project (null = no
    * section), just before the task beforeId, or at the end if beforeId is null.
    */
-  placeTask(project, id, section, beforeId = null) {
+  placeTask(project, id, section, beforeId = null, parentId = null) {
     const doc = this.doc(project);
     const hit = this.liveHit(project, id);
     const anchor = beforeId ? findTask(doc, beforeId) : null;
-    const op = { kind: 'place', project, match: matchOf(doc, hit.task, hit.section), section: section || null,
-      before: anchor ? matchOf(doc, anchor.task, anchor.section) : null };
-    // The anchor is looked up after the task is taken out, so a same-named
-    // task above it no longer counts.
-    if (anchor && anchor.task.title === hit.task.title && anchor.section === hit.section && hit.index < anchor.index) op.before.nth -= 1;
+    const parent = parentId ? findTask(doc, parentId) : null;
+    // Anchor and parent are looked up after the task is taken out, so the
+    // moved task (and its subtasks) no longer count.
+    const after = (t, sec) => {
+      const same = sectionTasks(sec).filter((x) => x.task.title === t.title && x.task !== hit.task && !isInside(hit.task, x.task)).map((x) => x.task);
+      return { title: t.title, section: sec.name || null, nth: Math.max(0, same.indexOf(t)) };
+    };
+    const op = { kind: 'place', project, match: matchOf(doc, hit.task, hit.section),
+      section: parent ? parent.section.name || null : section || null,
+      before: anchor ? after(anchor.task, anchor.section) : null,
+      parent: parent ? after(parent.task, parent.section) : null };
     return this.run(op, id);
   }
 

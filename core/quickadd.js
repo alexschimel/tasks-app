@@ -1,5 +1,6 @@
 // Quick-add parser: "Call mum tomorrow p1 @phone #Family"
-// Returns { title, priority, labels, due, project } (project is a name or null).
+// Returns { title, priority, urgency, labels, due, project } (project is a name or null).
+// Urgency is u1..u4 in lowercase, so a title like "U2 tickets" stays as typed.
 // Pure module, shared by the web app and future tools.
 
 export function isoDate(d) {
@@ -12,11 +13,13 @@ const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 
 export function parseQuickAdd(input, now = new Date()) {
   let text = ' ' + input + ' ';
   let priority = 4;
+  let urgency = null;
   let due = null;
   let project = null;
   const labels = [];
 
   text = text.replace(/(\s)!?p([1-4])(?=\s)/i, (_, s, n) => { priority = Number(n); return s; });
+  text = text.replace(/(\s)!?u([1-4])(?=\s)/, (_, s, n) => { urgency = Number(n); return s; });
   text = text.replace(/(\s)@([^\s@]+)/g, (_, s, n) => { if (!labels.includes(n)) labels.push(n); return s; });
   text = text.replace(/(\s)#([^\s#]+)/, (_, s, n) => { project = n.replace(/_/g, ' '); return s; });
 
@@ -35,5 +38,5 @@ export function parseQuickAdd(input, now = new Date()) {
     const m = text.match(re);
     if (m) { due = fn(m); text = text.replace(re, '$1'); break; }
   }
-  return { title: text.replace(/\s+/g, ' ').trim(), priority, labels, due, project };
+  return { title: text.replace(/\s+/g, ' ').trim(), priority, urgency, labels, due, project };
 }

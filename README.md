@@ -6,10 +6,10 @@ no subscription.
 
 - Nested projects, sections, P1–P4 priorities (colour the checkbox), labels,
   dates, and a Markdown description per task.
-- Inbox, Today and Upcoming views, plus one view per label.
+- Inbox, Today, Upcoming, Do ASAP and Follow up views, plus one view per label.
 - Separate **spaces** (e.g. Home and Work), each pointing at its own repository
   or folder. Switch at the top of the sidebar.
-- Quick add understands `p1`–`p4`, `@label`, `#Project`, `today`,
+- Quick add understands `p1`–`p4`, `u1`–`u4`, `@label`, `#Project`, `today`,
   `tomorrow`, weekday names, `next week` and `2026-12-24`.
 - Works offline for reading (last synced copy); changes need a connection.
 
@@ -29,7 +29,7 @@ A `tasks.md` file:
 
 Optional notes about the project.
 
-- [ ] Renew passport !p1 @admin due:2026-12-01
+- [ ] Renew passport !p1 !u2 @admin due:2026-12-01
   The description is indented under the task.
   It can hold any Markdown.
 - [x] Something already done
@@ -42,6 +42,11 @@ Optional notes about the project.
 - A task is a top-level `- [ ]` (open) or `- [x]` (done) line.
 - `!p1`–`!p3` set priority (no tag means P4), `@word` is a label,
   `due:YYYY-MM-DD` is a date.
+- `!u1`–`!u4` set urgency: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one
+  day. No tag means no urgency. Old Todoist-style labels `@do_ASAP`,
+  `@do_soon`, `@do_sometimes`, `@do_one_day` are read as urgency and
+  rewritten as `!u` tags the next time that file is saved.
+- `@follow_up` is an ordinary label with its own sidebar shortcut.
 - `## Heading` starts a section. Other lines are left alone.
 - Projects are folders: create, rename or move folders by hand and the app
   follows. Rename/move/delete in the app is one Git commit, so history keeps

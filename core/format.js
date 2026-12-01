@@ -20,11 +20,20 @@
 //   - Top-level "- [ ]" / "- [x]" lines are tasks ("*" bullets work too).
 //   - Indented lines right under a task are its description (kept verbatim).
 //   - "## Heading" starts a section. Anything else is kept as-is.
-//   - Tokens in the task line: !p1..!p4 priority, @label, due:YYYY-MM-DD.
+//   - Tokens in the task line: !p1..!p4 priority, !u1..!u4 urgency,
+//     @label, due:YYYY-MM-DD.
+//   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one day.
+//     No !u token means no urgency. Old Todoist-style labels @do_ASAP,
+//     @do_soon, @do_sometimes and @do_one_day are read as urgency too.
 
 const TASK_RE = /^[-*+] \[( |x|X)\]\s?(.*)$/;
 const SECTION_RE = /^##\s+(.+?)\s*#*\s*$/;
 const PRIORITY_RE = /(^|\s)!p([1-4])(?=\s|$)/i;
+const URGENCY_RE = /(^|\s)!u([1-4])(?=\s|$)/i;
+
+export const URGENCY = { 1: 'Do ASAP', 2: 'Do soon', 3: 'Do sometimes', 4: 'Do one day' };
+const URGENCY_LABELS = { doasap: 1, dosoon: 2, dosometimes: 3, dooneday: 4 };
+const labelKey = (l) => l.toLowerCase().replace(/[-_\s]/g, '');
 const LABEL_RE = /(^|\s)@([^\s@]+)/g;
 const DUE_RE = /(^|\s)due:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
 
@@ -35,15 +44,24 @@ export const newId = () => 't' + (nextId++).toString(36) + Math.random().toStrin
 export function parseTaskLine(text) {
   let rest = ' ' + text + ' ';
   let priority = 4;
+  let urgency = null;
   let due = null;
-  const labels = [];
+  let labels = [];
   const p = rest.match(PRIORITY_RE);
   if (p) { priority = Number(p[2]); rest = rest.replace(PRIORITY_RE, '$1'); }
+  const u = rest.match(URGENCY_RE);
+  if (u) { urgency = Number(u[2]); rest = rest.replace(URGENCY_RE, '$1'); }
   const d = rest.match(DUE_RE);
   if (d) { due = d[2]; rest = rest.replace(DUE_RE, '$1'); }
   rest = rest.replace(LABEL_RE, (_, pre, name) => { if (!labels.includes(name)) labels.push(name); return pre; });
+  labels = labels.filter((l) => {
+    const level = URGENCY_LABELS[labelKey(l)];
+    if (!level) return true;
+    if (urgency == null) urgency = level;
+    return false;
+  });
   const title = rest.replace(/\s+/g, ' ').trim();
-  return { title, priority, labels, due };
+  return { title, priority, urgency, labels, due };
 }
 
 export function makeTask(fields = {}) {
@@ -53,6 +71,7 @@ export function makeTask(fields = {}) {
     done: false,
     title: '',
     priority: 4,
+    urgency: null,
     labels: [],
     due: null,
     description: '',
@@ -127,6 +146,7 @@ export function parseFile(text = '') {
 export function formatTaskLine(task) {
   const parts = [task.title.replace(/\s*\n\s*/g, ' ').trim() || 'Untitled'];
   if (task.priority && task.priority < 4) parts.push('!p' + task.priority);
+  if (task.urgency) parts.push('!u' + task.urgency);
   for (const l of task.labels || []) parts.push('@' + l.replace(/[\s@]+/g, '-'));
   if (task.due) parts.push('due:' + task.due);
   return `- [${task.done ? 'x' : ' '}] ${parts.join(' ')}`;
@@ -178,9 +198,10 @@ export function findTask(doc, id) {
   return null;
 }
 
-/** Sort key used by views: priority first, then due date. */
+/** Sort key used by views: priority, then urgency, then due date. */
 export function compareTasks(a, b) {
   if (a.priority !== b.priority) return a.priority - b.priority;
+  if ((a.urgency || 5) !== (b.urgency || 5)) return (a.urgency || 5) - (b.urgency || 5);
   if (a.due && b.due) return a.due < b.due ? -1 : a.due > b.due ? 1 : 0;
   return a.due ? -1 : b.due ? 1 : 0;
 }

@@ -2,7 +2,7 @@ import { Workspace, INBOX } from './core/workspace.js';
 import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
 import { parseQuickAdd, isoDate } from './core/quickadd.js';
-import { compareTasks } from './core/format.js';
+import { compareTasks, URGENCY } from './core/format.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,6 +41,7 @@ const I = {
   nextWeek: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 12h8M13 9l3 3-3 3"/>'),
   noDate: svg('<circle cx="12" cy="12" r="8.5"/><path d="m6 18 12-12"/>'),
   left: svg('<path d="m15 6-6 6 6 6"/>'),
+  urgency: svg('<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V9.5M9.5 3h5M12 3v3.5M18.2 6.8l1.6-1.6"/>'),
 };
 const today = () => isoDate(new Date());
 const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return isoDate(new Date(y, m - 1, d + n)); };
@@ -55,6 +56,10 @@ function dueLabel(iso) {
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 }
 const projName = (p) => (p === INBOX ? 'Inbox' : p.split('/').pop());
+// "Follow up" is a label; any spelling (follow_up, Follow-up, followup) counts.
+const isFollowUp = (l) => l.toLowerCase().replace(/[-_\s]/g, '') === 'followup';
+const followUpLabel = () => ws.labels().find(isFollowUp) || 'follow_up';
+const urgencyIcon = (u) => `<span class="uic u${u || 0}">${I.urgency}</span>`;
 
 // ---------------------------------------------------------------- spaces
 const DEMO = {
@@ -266,20 +271,23 @@ function renderSidebar() {
     item(v.type === 'project' && v.path === INBOX, `data-project="${INBOX}"`, I.inbox, 'Inbox', countOpen(INBOX))
     + item(v.type === 'today', 'data-view="today"', I.today, 'Today', todayCount)
     + item(v.type === 'upcoming', 'data-view="upcoming"', I.upcoming, 'Upcoming', '')
+    + item(v.type === 'asap', 'data-view="asap"', urgencyIcon(1), URGENCY[1], all.filter((x) => x.task.urgency === 1).length)
+    + item(v.type === 'followup', 'data-view="followup"', `<span class="uic follow">${I.tag}</span>`, 'Follow up', all.filter((x) => x.task.labels.some(isFollowUp)).length)
     + `<div class="nav-head">Projects<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
     + (labels.length ? `<div class="nav-head">Labels</div>` + labels.map((l) =>
-      item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('') : '');
+      item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('') : '');
 }
 
 function taskRow(task, project, { showProject = false, sectionName = null } = {}) {
   const t = today();
   const meta = [];
+  if (task.urgency) meta.push(`<span class="urg u${task.urgency}">${I.urgency}${URGENCY[task.urgency]}</span>`);
   if (task.due) {
     const cls = task.due < t && !task.done ? 'overdue' : task.due === t ? 'today' : '';
     meta.push(`<span class="due ${cls}">${I.cal}${esc(dueLabel(task.due))}</span>`);
   }
-  for (const l of task.labels) meta.push(`<span class="label">${esc(l)}</span>`);
+  for (const l of task.labels) meta.push(`<span class="label ${isFollowUp(l) ? 'follow' : ''}">${esc(l)}</span>`);
   if (showProject) meta.push(`<span class="proj">${esc(projName(project))}${sectionName ? ' / ' + esc(sectionName) : ''}</span>`);
   const firstLine = task.description ? task.description.split('\n').find((l) => l.trim()) || '' : '';
   const cls = ['task', 'p' + task.priority, task.done ? 'done' : '', state.completing.has(task.id) ? 'completing' : ''].join(' ');
@@ -300,7 +308,7 @@ function inlineAddForm(key) {
   return `<form class="inline-add" data-key="${esc(key)}">
     <input name="q" placeholder="Task name" autocomplete="off" enterkeyhint="done">
     <div class="chips"></div>
-    <div class="hint">Type p1–p4 for priority, @label, and today, tomorrow or a weekday for a date.</div>
+    <div class="hint">Type p1–p4 for priority, u1–u4 for urgency, @label, and today, tomorrow or a weekday for a date.</div>
     <div class="actions"><button type="button" class="btn" data-action="cancel-add">Cancel</button><button class="btn primary" disabled>Add task</button></div>
   </form>`;
 }
@@ -308,6 +316,7 @@ function inlineAddForm(key) {
 function chipsFor(parsed) {
   const c = [];
   if (parsed.priority < 4) c.push(`<span class="chip p${parsed.priority}">P${parsed.priority}</span>`);
+  if (parsed.urgency) c.push(`<span class="chip u${parsed.urgency}">${URGENCY[parsed.urgency]}</span>`);
   if (parsed.due) c.push(`<span class="chip">${esc(dueLabel(parsed.due))}</span>`);
   for (const l of parsed.labels) c.push(`<span class="chip">@${esc(l)}</span>`);
   if (parsed.project) c.push(`<span class="chip">#${esc(parsed.project)}</span>`);
@@ -374,10 +383,15 @@ function renderMain() {
     if (!items.length || (v.type === 'today' && !groups.get([...groups.keys()].find((k) => k.startsWith('Today')))?.length && !overdue.length)) {
       html += emptyState(v.type === 'today' ? 'Nothing due today' : 'Nothing scheduled', 'Tasks with a date show up here.');
     }
-  } else if (v.type === 'label') {
-    title.textContent = '@' + v.name;
-    document.title = v.name + ' · Tasks';
-    const items = ws.everyTask().filter((x) => x.task.labels.includes(v.name) && visible(x.task));
+  } else if (v.type === 'label' || v.type === 'asap' || v.type === 'followup') {
+    const spec = v.type === 'asap'
+      ? { title: URGENCY[1], match: (t) => t.urgency === 1, empty: 'Nothing marked Do ASAP', hint: 'Set urgency on a task, or type u1 when adding one.' }
+      : v.type === 'followup'
+        ? { title: 'Follow up', match: (t) => t.labels.some(isFollowUp), empty: 'Nothing to follow up', hint: 'Add the follow_up label to a task to see it here.' }
+        : { title: '@' + v.name, match: (t) => t.labels.includes(v.name), empty: 'No tasks with this label', hint: '' };
+    title.textContent = spec.title;
+    document.title = spec.title.replace(/^@/, '') + ' · Tasks';
+    const items = ws.everyTask().filter((x) => spec.match(x.task) && visible(x.task));
     const byProject = new Map();
     for (const x of items) { if (!byProject.has(x.project)) byProject.set(x.project, []); byProject.get(x.project).push(x); }
     for (const [p, list] of byProject) {
@@ -385,7 +399,7 @@ function renderMain() {
       html += `<section class="section"><div class="section-head"><span class="title">${esc(projName(p))}</span><span class="count">${list.length}</span></div>
         <ul class="tasks">${list.map((x) => taskRow(x.task, x.project, { sectionName: x.section.name })).join('')}</ul></section>`;
     }
-    if (!items.length) html += emptyState('No tasks with this label', '');
+    if (!items.length) html += emptyState(spec.empty, spec.hint);
   }
 
   // Keep focus and text in an open inline form across re-renders.
@@ -547,7 +561,8 @@ function drawTask(el) {
       <button type="button" class="prop" data-s="move"><span class="prop-icon">${I.folder}</span><span class="prop-text">${esc(locationLabel(project, section.name))}</span></button>
       <button type="button" class="prop" data-s="date"><span class="prop-icon due ${dueCls}">${I.cal}</span><span class="prop-text ${task.due ? '' : 'muted'}">${task.due ? esc(dueLabel(task.due)) : 'Date'}</span></button>
       <button type="button" class="prop" data-s="priority"><span class="prop-icon" style="color:var(--p${task.priority})">${task.priority < 4 ? I.flagFill : I.flag}</span><span class="prop-text">Priority ${task.priority}</span></button>
-      ${task.labels.length ? `<button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text label-list">${task.labels.map((l) => `<span class="chip">@${esc(l)}</span>`).join('')}</span></button>` : ''}
+      <button type="button" class="prop" data-s="urgency"><span class="prop-icon">${urgencyIcon(task.urgency)}</span><span class="prop-text ${task.urgency ? '' : 'muted'}">${task.urgency ? URGENCY[task.urgency] : 'Urgency'}</span></button>
+      ${task.labels.length ? `<button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text label-list">${task.labels.map((l) => `<span class="chip ${isFollowUp(l) ? 'follow' : ''}">@${esc(l)}</span>`).join('')}</span></button>` : ''}
       <div class="pills">
         <button type="button" class="pill" data-s="edit-desc">${I.text}${task.description ? 'Edit description' : 'Description'}</button>
         ${task.labels.length ? '' : `<button type="button" class="pill" data-s="labels">${I.tag}Labels</button>`}
@@ -566,6 +581,7 @@ function drawTask(el) {
     else if (s === 'edit-desc') editText(el, 'desc');
     else if (s === 'date') datePicker();
     else if (s === 'priority') priorityMenu(a);
+    else if (s === 'urgency') urgencyMenu(a);
     else if (s === 'labels') labelPicker();
     else if (s === 'move') movePicker();
     else if (s === 'more') {
@@ -622,6 +638,18 @@ function editText(el, focus) {
       if (changes.title !== task.title || changes.description !== task.description) write(() => ws.updateTask(project, task.id, changes));
     }
   };
+}
+
+function urgencyMenu(anchor) {
+  const hit = sheet.target?.current();
+  if (!hit) return;
+  const { task } = hit;
+  const set = (u) => { if ((task.urgency || null) !== u) sheet.target.update({ urgency: u }); };
+  showMenu(anchor, [
+    ...[1, 2, 3, 4].map((u) => ({ label: URGENCY[u], icon: urgencyIcon(u), checked: task.urgency === u, action: () => set(u) })),
+    '-',
+    { label: 'No urgency', icon: urgencyIcon(0), checked: !task.urgency, action: () => set(null) },
+  ], { align: 'left', large: true });
 }
 
 function priorityMenu(anchor) {
@@ -841,7 +869,7 @@ function submitInline(form) {
   const section = target === project ? ws.doc(project).sections[Number(idx)]?.name || null : null;
   form.q.value = '';
   updateInlineChips(form);
-  write(() => ws.addTask(target, { title: parsed.title, priority: parsed.priority, labels: parsed.labels, due: parsed.due }, section));
+  write(() => ws.addTask(target, { title: parsed.title, priority: parsed.priority, urgency: parsed.urgency, labels: parsed.labels, due: parsed.due }, section));
 }
 
 // ---------------------------------------------------------------- add task sheet
@@ -855,8 +883,9 @@ function quickAdd() {
     project: v.type === 'project' ? v.path : INBOX,
     section: null,
     priority: 4,
+    urgency: v.type === 'asap' ? 1 : null,
     due: v.type === 'today' ? t : null,
-    labels: v.type === 'label' ? [v.name] : [],
+    labels: v.type === 'label' ? [v.name] : v.type === 'followup' ? [followUpLabel()] : [],
   };
   sheet.layers.forEach((l) => l.remove());
   sheet.layers = [];
@@ -865,7 +894,7 @@ function quickAdd() {
   sheet.target = {
     current: () => {
       const e = draftEffective();
-      return { task: { id: 'draft', done: false, title: e.title, priority: e.priority, due: e.due, labels: e.labels, description: sheet.draft.description }, project: e.project, section: { name: e.section } };
+      return { task: { id: 'draft', done: false, title: e.title, priority: e.priority, urgency: e.urgency, due: e.due, labels: e.labels, description: sheet.draft.description }, project: e.project, section: { name: e.section } };
     },
     update: (changes) => {
       Object.assign(sheet.draft, changes);
@@ -906,6 +935,7 @@ function quickAdd() {
     else if (s === 'ok') submitDraft();
     else if (s === 'date') datePicker();
     else if (s === 'priority') priorityMenu(a);
+    else if (s === 'urgency') urgencyMenu(a);
     else if (s === 'labels') labelPicker();
     else if (s === 'move') movePicker();
   };
@@ -920,6 +950,7 @@ function draftEffective() {
   return {
     title: q.title,
     priority: d.over.priority || q.priority === 4 ? d.priority : q.priority,
+    urgency: d.over.urgency || q.urgency == null ? d.urgency : q.urgency,
     due: d.over.due || !q.due ? d.due : q.due,
     labels: d.over.labels ? d.labels : [...new Set([...d.labels, ...q.labels])],
     project: typedProject || d.project,
@@ -939,6 +970,7 @@ function drawDraftRows() {
     <button type="button" class="prop" data-s="move"><span class="prop-icon">${e.project === INBOX ? I.inbox : I.folder}</span><span class="prop-text">${esc(locationLabel(e.project, e.section))}${e.unknownProject ? `<span class="prop-note">No project “${esc(e.unknownProject)}”</span>` : ''}</span></button>
     <button type="button" class="prop" data-s="date"><span class="prop-icon due ${dueCls}">${I.cal}</span><span class="prop-text ${e.due ? '' : 'muted'}">${e.due ? esc(dueLabel(e.due)) : 'Date'}</span></button>
     <button type="button" class="prop" data-s="priority"><span class="prop-icon" style="color:var(--p${e.priority})">${e.priority < 4 ? I.flagFill : I.flag}</span><span class="prop-text">Priority ${e.priority}</span></button>
+    <button type="button" class="prop" data-s="urgency"><span class="prop-icon">${urgencyIcon(e.urgency)}</span><span class="prop-text ${e.urgency ? '' : 'muted'}">${e.urgency ? URGENCY[e.urgency] : 'Urgency'}</span></button>
     <button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text ${e.labels.length ? 'label-list' : 'muted'}">${e.labels.length ? e.labels.map((l) => `<span class="chip">@${esc(l)}</span>`).join('') : 'Labels'}</span></button>`;
   el.querySelector('[data-s="ok"]').disabled = !e.title;
 }
@@ -948,7 +980,7 @@ function submitDraft() {
   if (!d) return;
   const e = draftEffective();
   if (!e.title) return;
-  const fields = { title: e.title, priority: e.priority, labels: e.labels, due: e.due, description: d.description.replace(/\s+$/, '') };
+  const fields = { title: e.title, priority: e.priority, urgency: e.urgency, labels: e.labels, due: e.due, description: d.description.replace(/\s+$/, '') };
   write(() => ws.addTask(e.project, fields, e.section));
   toast(`Added to ${locationLabel(e.project, e.section)}`);
   // Stay open for the next task, in the same place.

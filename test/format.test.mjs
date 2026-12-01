@@ -59,7 +59,7 @@ test('forgiving of messy hand edits', () => {
 test('quick add', () => {
   const now = new Date(2026, 10, 30); // Monday
   assert.deepEqual(parseQuickAdd('Call mum tomorrow p1 @phone #Family', now),
-    { title: 'Call mum', priority: 1, labels: ['phone'], due: '2026-12-01', project: 'Family' });
+    { title: 'Call mum', priority: 1, urgency: null, labels: ['phone'], due: '2026-12-01', project: 'Family' });
   assert.equal(parseQuickAdd('Gym friday', now).due, '2026-12-04');
   assert.equal(parseQuickAdd('Read up on p100 values', now).priority, 4);
 });
@@ -85,4 +85,17 @@ test('workspace with in-memory store', async () => {
   assert.ok(files['Garden/tasks.md']);
   await ws.sync();
   assert.deepEqual(ws.tree().map((n) => n.name), ['Garden', 'Home']);
+});
+
+test('urgency token, legacy labels and quick add', () => {
+  const d = parseFile('- [ ] Call bank !p2 !u1 @phone\n- [ ] Old one @do_soon @follow_up\n- [ ] Plain\n');
+  const [a, b, c] = d.sections[0].items;
+  assert.equal(a.urgency, 1);
+  assert.equal(b.urgency, 2);
+  assert.deepEqual(b.labels, ['follow_up']);
+  assert.equal(c.urgency, null);
+  assert.equal(serializeFile(d), '- [ ] Call bank !p2 !u1 @phone\n- [ ] Old one !u2 @follow_up\n- [ ] Plain\n');
+  assert.equal(parseQuickAdd('Fix bug u1 p2').urgency, 1);
+  assert.equal(parseQuickAdd('Buy U2 tickets').urgency, null);
+  assert.equal(parseQuickAdd('Buy U2 tickets').title, 'Buy U2 tickets');
 });

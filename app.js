@@ -305,7 +305,7 @@ function renderSidebar() {
     const twisty = n.children.length
       ? `<span class="twisty ${open ? 'open' : ''}" data-toggle="${esc(n.path)}">${I.chev}</span>`
       : '<span class="hash">#</span>';
-    return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" style="padding-left:${10 + depth * 16}px">${twisty}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span></button>`
+    return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span></button>`
       + (open ? tree(n.children, depth + 1) : '');
   }).join('');
 
@@ -1661,6 +1661,34 @@ $('#content').addEventListener('pointerdown', (e) => {
 // While dragging, the finger moves the task instead of scrolling the list.
 document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefault(); }, { passive: false });
 $('#content').addEventListener('contextmenu', (e) => { if (state.view.type === 'project' && e.target.closest('.task')) e.preventDefault(); });
+
+// ---------------------------------------------------------------- sidebar width
+// Desktop: drag the sidebar's edge to make it wider (remembered on this device).
+(() => {
+  const handle = $('#sidebarResizer');
+  const root = document.documentElement;
+  const MIN = 200, MAX = 600;
+  const apply = (w) => root.style.setProperty('--sidebar-w', `${w}px`);
+  const saved = Number(LS.get('todo.sidebarWidth'));
+  if (saved) apply(Math.max(MIN, Math.min(MAX, saved)));
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing');
+    const left = $('#sidebar').getBoundingClientRect().left;
+    const move = (ev) => apply(Math.round(Math.max(MIN, Math.min(MAX, Math.min(window.innerWidth - 360, ev.clientX - left)))));
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      document.body.classList.remove('resizing');
+      LS.set('todo.sidebarWidth', String(parseInt(getComputedStyle($('#sidebar')).width, 10)));
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up, { once: true });
+    handle.addEventListener('lostpointercapture', up, { once: true });
+  });
+  handle.addEventListener('dblclick', () => { root.style.removeProperty('--sidebar-w'); LS.set('todo.sidebarWidth', ''); });
+})();
 
 $('#fab').onclick = quickAdd;
 $('#menuBtn').onclick = () => document.body.classList.add('drawer');

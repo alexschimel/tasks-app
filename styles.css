@@ -68,7 +68,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 /* ---------- sidebar ---------- */
 #sidebar {
-  width: var(--sidebar);
+  width: var(--sidebar-w, var(--sidebar));
   flex: none;
   background: var(--panel);
   display: flex;
@@ -597,3 +597,10 @@ body.format-bad #menuBtn::after { content: ''; position: absolute; top: 6px; rig
 .search-box .glyph { color: var(--muted); display: grid; }
 .search-box input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 16px; padding: 11px 0; outline: none; -webkit-appearance: none; appearance: none; }
 .search-count { color: var(--muted); font-size: 13px; padding: 4px 4px 6px; }
+
+/* Drag the sidebar edge to resize it (desktop only) */
+#sidebarResizer { flex: none; width: 7px; margin: 0 -3px 0 -4px; z-index: 5; cursor: col-resize; position: relative; touch-action: none; }
+#sidebarResizer::after { content: ''; position: absolute; inset: 0 3px; background: var(--line); transition: background .15s; }
+#sidebarResizer:hover::after, body.resizing #sidebarResizer::after { background: var(--accent); }
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
+@media (max-width: 760px) { #sidebarResizer { display: none; } }

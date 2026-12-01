@@ -208,3 +208,7 @@ offline, that offline edit can't be matched and is skipped.
   (for example a future assistant integration for the work space).
 - `app.js`, `index.html`, `styles.css` — the interface. No build step.
 - `npm test` — runs the format, workspace and fake-GitHub tests (Node 18+).
+- `sw.js` serves the app from its cache, so it opens without waiting on the
+  network. **Change `VERSION` in `sw.js` with every release**: that is how
+  installed copies notice the update; they fetch it in the background and
+  reload once onto it.

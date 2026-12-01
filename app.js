@@ -311,7 +311,8 @@ function renderSidebar() {
 
   const labels = ws.labels();
   $('#nav').innerHTML =
-    item(v.type === 'project' && v.path === INBOX, `data-project="${INBOX}"`, I.inbox, 'Inbox', countOpen(INBOX))
+    item(v.type === 'search', 'data-view="search"', I.search, 'Search', '')
+    + item(v.type === 'project' && v.path === INBOX, `data-project="${INBOX}"`, I.inbox, 'Inbox', countOpen(INBOX))
     + item(v.type === 'today', 'data-view="today"', I.today, 'Today', todayCount)
     + item(v.type === 'upcoming', 'data-view="upcoming"', I.upcoming, 'Upcoming', '')
     + item(v.type === 'asap', 'data-view="asap"', urgencyIcon(1), URGENCY[1], all.filter((x) => x.task.urgency === 1).length)
@@ -324,7 +325,7 @@ function renderSidebar() {
     + `<div class="nav-gap"></div>` + item(v.type === 'bin', 'data-view="bin"', I.trash, 'Bin', ws.binItems().length);
 }
 
-function taskRow(task, project, { showProject = false, sectionName = null, depth = 0, parentId = null } = {}) {
+function taskRow(task, project, { showProject = false, sectionName = null, depth = 0, parentId = null, parentTitle = null } = {}) {
   const t = today();
   const meta = [];
   if (task.urgency) meta.push(`<span class="urg u${task.urgency}">${I.urgency}${URGENCY[task.urgency]}</span>`);
@@ -336,7 +337,7 @@ function taskRow(task, project, { showProject = false, sectionName = null, depth
   if (depth === 0 && task.subtasks?.length && state.view.type !== 'project') {
     meta.push(`<span class="subcount">${I.subtask}${task.subtasks.filter((t) => t.done).length}/${task.subtasks.length}</span>`);
   }
-  if (showProject) meta.push(`<span class="proj">${esc(projName(project))}${sectionName ? ' / ' + esc(sectionName) : ''}</span>`);
+  if (showProject) meta.push(`<span class="proj">${esc(projName(project))}${sectionName ? ' / ' + esc(sectionName) : ''}${parentTitle ? ' › ' + esc(parentTitle) : ''}</span>`);
   const firstLine = task.description ? task.description.split('\n').find((l) => l.trim()) || '' : '';
   const cls = ['task', 'p' + task.priority, task.done ? 'done' : '', state.completing.has(task.id) ? 'completing' : ''].join(' ');
   return `<li class="${cls}" data-id="${task.id}" data-project="${esc(project)}" data-depth="${depth}"${parentId ? ` data-parent="${parentId}"` : ''} style="--depth:${depth}">
@@ -435,6 +436,14 @@ function renderMain() {
     if (!items.length || (v.type === 'today' && !groups.get([...groups.keys()].find((k) => k.startsWith('Today')))?.length && !overdue.length)) {
       html += emptyState(v.type === 'today' ? 'Nothing due today' : 'Nothing scheduled', 'Tasks with a date show up here.');
     }
+  } else if (v.type === 'search') {
+    title.textContent = 'Search';
+    document.title = 'Search · Tasks';
+    // Keep the field (and the phone keyboard) while typing: only the results redraw.
+    if (content.querySelector('#searchInput')) { drawSearchResults(); return; }
+    html += `<form class="search-box" role="search"><span class="glyph">${I.search}</span>
+      <input id="searchInput" type="search" placeholder="Search tasks" value="${esc(state.search || '')}" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </form><div id="searchResults"></div>`;
   } else if (v.type === 'bin') {
     title.textContent = 'Bin';
     document.title = 'Bin · Tasks';
@@ -477,12 +486,35 @@ function renderMain() {
   const active = document.activeElement;
   const keep = active && active.form && active.form.classList.contains('inline-add') ? { key: active.form.dataset.key, value: active.value } : null;
   content.innerHTML = html;
+  if (v.type === 'search') {
+    drawSearchResults();
+    const input = content.querySelector('#searchInput');
+    content.querySelector('.search-box').onsubmit = (e) => { e.preventDefault(); input.blur(); };
+    if (!input.value) input.focus();
+  }
   const form = content.querySelector('.inline-add');
   if (form) {
     if (keep && keep.key === form.dataset.key) form.q.value = keep.value;
     form.q.focus();
     updateInlineChips(form);
   }
+}
+
+/** Tasks (subtasks included) whose title, description or labels contain every word typed. */
+function drawSearchResults() {
+  const box = $('#searchResults');
+  if (!box) return;
+  const words = (state.search || '').toLowerCase().split(/\s+/).map((w) => w.replace(/^[@#]/, '')).filter(Boolean);
+  if (!words.length) { box.innerHTML = ''; return; }
+  const hits = ws.everyTask().filter(({ task }) => {
+    const hay = `${task.title}\n${task.description || ''}\n${task.labels.join(' ')}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  hits.sort((a, b) => (a.task.done - b.task.done) || compareTasks(a.task, b.task));
+  const shown = hits.slice(0, 200);
+  box.innerHTML = hits.length
+    ? `<div class="search-count">${hits.length} task${hits.length === 1 ? '' : 's'}</div><ul class="tasks">${shown.map((x) => taskRow(x.task, x.project, { showProject: true, sectionName: x.section.name, parentTitle: x.parent?.title })).join('')}</ul>`
+    : `<div class="search-count">No tasks found</div>`;
 }
 
 // ---------------------------------------------------------------- task actions
@@ -1480,7 +1512,10 @@ $('#content').addEventListener('click', (e) => {
   else if (act === 'edit-section-desc') editSectionDesc(Number(actEl.closest('[data-section]').dataset.section));
   else if (act === 'section-menu') sectionMenu(actEl, Number(actEl.closest('[data-section]').dataset.section));
 });
-$('#content').addEventListener('input', (e) => { if (e.target.form?.classList.contains('inline-add')) updateInlineChips(e.target.form); });
+$('#content').addEventListener('input', (e) => {
+  if (e.target.id === 'searchInput') { state.search = e.target.value; drawSearchResults(); return; }
+  if (e.target.form?.classList.contains('inline-add')) updateInlineChips(e.target.form);
+});
 $('#content').addEventListener('submit', (e) => { if (e.target.classList.contains('inline-add')) { e.preventDefault(); submitInline(e.target); } });
 $('#content').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.form?.classList.contains('inline-add')) { state.inlineAdd = null; renderMain(); } });
 
@@ -1639,6 +1674,7 @@ document.addEventListener('keydown', (e) => {
   if (dlg.open || host.open || e.metaKey || e.ctrlKey || e.altKey) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
   if (e.key === 'q' || e.key === 'a') { e.preventDefault(); quickAdd(); }
+  if (e.key === '/') { e.preventDefault(); if (state.view.type === 'search') $('#searchInput')?.focus(); else setView({ type: 'search' }); }
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync({ quiet: true }); });
 setInterval(() => { if (document.visibilityState === 'visible') sync({ quiet: true }); }, 120000);

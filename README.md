@@ -83,6 +83,13 @@ make it a subtask of the task above, or left to take it out; its own
 subtasks move with it. The order is the
 order of the lines in tasks.md.
 
+## Search
+
+**Search** (top of the sidebar, or `/` on a keyboard) finds tasks and
+subtasks in the current space whose title, description or labels contain
+every word you type. Open tasks come first; results show project, section
+and parent task.
+
 ## Bin
 
 Deleting never removes anything straight away: it moves it to a `Bin`

@@ -100,6 +100,13 @@ A project with sub-projects lists them at the end of its view, after its
 tasks and sections, as links with their open-task count and the same red #
 and Do ASAP marks as the sidebar (counting their own sub-projects too).
 
+**Sort sub-projects…** in a parent project's ⋯ menu sorts its direct
+sub-projects once: alphabetically; by importance (most open P1 tasks, then
+P2, P3, then Do ASAP); or by urgency (most open Do ASAP, then Do soon, Do
+sometimes, then P1). Counts include deeper sub-projects and sub-tasks;
+remaining ties go by name. The result is saved in `project-order.md`, and
+the message has Undo.
+
 ## Project order
 
 Drag a project in the sidebar (long-press on the phone) onto the top or

@@ -11,7 +11,7 @@
 
 import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, sectionTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
 
-import { ORDER_FILE, parseOrder, orderChildren, serializeOrder, moveInOrder } from './order.js';
+import { ORDER_FILE, parseOrder, orderChildren, serializeOrder, moveInOrder, setChildren } from './order.js';
 
 export const TASKS_FILE = 'tasks.md';
 export const INBOX = 'Inbox';
@@ -654,6 +654,36 @@ export class Workspace {
     await this.store.commit(changes, `Move project: ${path} -> ${newPath}`);
     await this.sync();
     return newPath;
+  }
+
+  /** Open-task counts per direct sub-project of `parent` (with their own sub-projects). */
+  subProjectCounts(parent) {
+    const counts = {};
+    const pre = parent ? parent + '/' : '';
+    for (const x of this.everyTask()) {
+      if (x.task.done || !x.project.startsWith(pre) || x.project === INBOX) continue;
+      const name = x.project.slice(pre.length).split('/')[0];
+      const c = counts[name] ||= { p1: 0, p2: 0, p3: 0, u1: 0, u2: 0, u3: 0 };
+      if (x.task.priority < 4) c['p' + x.task.priority]++;
+      if (x.task.urgency && x.task.urgency < 4) c['u' + x.task.urgency]++;
+    }
+    return counts;
+  }
+
+  /** Current order of the direct sub-projects of `parent`. */
+  childOrder(parent) {
+    const pre = parent ? parent + '/' : '';
+    const names = this.projectPaths().filter((p) => p.startsWith(pre) && !p.slice(pre.length).includes('/')).map((p) => p.slice(pre.length));
+    return orderChildren(parseOrder(this.order.text), parent, names);
+  }
+
+  /** Put the direct sub-projects of `parent` in the order given by `names` (one commit). */
+  async setChildOrder(parent, names, label = '') {
+    await this.needOnline();
+    const paths = this.projectPaths();
+    const text = serializeOrder(setChildren(parseOrder(this.order.text), paths, parent, names), paths);
+    if (text !== this.order.text) await this.store.commit([{ path: ORDER_FILE, text }], `Reorder projects: ${parent || 'top level'}${label ? ` (${label})` : ''}`);
+    await this.sync();
   }
 
   /** Delete a project and its sub-projects: the folder moves to the Bin. */

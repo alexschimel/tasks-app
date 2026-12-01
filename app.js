@@ -3,6 +3,7 @@ import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
 import { recentAgentChanges, undoAgentChange, UndoRefused } from './core/undo.js';
 import { parseQuickAdd, isoDate } from './core/quickadd.js';
+import { sortNames } from './core/order.js';
 import { compareTasks, URGENCY, projectDescription } from './core/format.js';
 
 // ---------------------------------------------------------------- helpers
@@ -38,6 +39,7 @@ const I = {
   subtask: svg('<path d="M6 4v10a3 3 0 0 0 3 3h9M15 14l3 3-3 3"/>'),
   moveTo: svg('<path d="M4 6h10M4 12h7M4 18h7M15 13l4 4-4 4M19 17h-6"/>'),
   all: svg('<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>'),
+  sort: svg('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 12h6M13 18h4"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
@@ -1247,6 +1249,7 @@ function projectMenuItems(path) {
       { label: 'Rename project', icon: I.edit, action: () => renameProject(path) },
       { label: 'Move project', icon: I.folder, action: () => moveProject(path) },
     );
+    if (subProjects(path).length > 1) items.push({ label: 'Sort sub-projects…', icon: I.sort, action: () => sortSubProjects(path) });
   }
   if (ws.everyTask().some((x) => x.project === path && x.task.done)) {
     items.push({ label: 'Bin completed tasks', icon: I.trash, action: () => write(async () => {
@@ -1393,6 +1396,30 @@ async function moveProject(path = state.view.path) {
     closeDialog();
     await relocateProject(path, (par ? par + '/' : '') + projName(path));
   };
+}
+
+// Importance: most open P1, then P2, P3, Do ASAP. Urgency: most open Do ASAP,
+// then Do soon, Do sometimes, P1. Ties go by name (see sortNames).
+const SORT_MODES = [['alpha', 'Alphabetically'], ['importance', 'By importance'], ['urgency', 'By urgency']];
+
+/** Sort a project's sub-projects once, by name, importance or urgency. */
+function sortSubProjects(path) {
+  openDialog(`<div class="dlg"><div class="dlg-head"><h2>Sort sub-projects</h2></div>
+    <div class="dlg-body sort-choices">${SORT_MODES.map(([k, label]) => `<button class="sort-choice" data-sort="${k}">${esc(label)}</button>`).join('')}</div>
+    <div class="dlg-foot"><button class="btn" data-x>Cancel</button></div></div>`);
+  dlg.querySelector('[data-x]').onclick = closeDialog;
+  dlg.querySelectorAll('[data-sort]').forEach((b) => { b.onclick = () => {
+    const mode = b.dataset.sort;
+    const label = SORT_MODES.find((m) => m[0] === mode)[1].toLowerCase();
+    closeDialog();
+    const before = ws.childOrder(path);
+    const after = sortNames(before, mode, ws.subProjectCounts(path));
+    if (after.join('/') === before.join('/')) return toast('Already in that order');
+    let ok = false;
+    write(async () => { await ws.setChildOrder(path, after, label); ok = true; }).then(() => {
+      if (ok) toast(`Sub-projects sorted ${label}`, { label: 'Undo', run: () => write(() => ws.setChildOrder(path, before, 'undo')) });
+    });
+  }; });
 }
 
 async function deleteProject(path = state.view.path) {

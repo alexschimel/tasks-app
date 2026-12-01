@@ -642,3 +642,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sub-links .nav-item:hover { border-radius: 7px; }
 .sub-links .go { display: grid; color: var(--faint); }
 .sub-links .go svg { width: 14px; height: 14px; }
+
+/* Sort sub-projects */
+.sort-choices { display: grid; gap: 8px; }
+.sort-choice { display: grid; gap: 2px; text-align: left; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; font-weight: 600; }
+.sort-choice:hover { background: var(--hover); border-color: var(--accent); }

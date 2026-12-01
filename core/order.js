@@ -88,3 +88,34 @@ export function moveInOrder(map, paths, path, newParent, beforeName, newName = n
   next.set(newParent, list);
   return next;
 }
+
+const SORTS = {
+  // Most open P1 first, then P2, P3, then Do ASAP.
+  importance: ['p1', 'p2', 'p3', 'u1'],
+  // Most open Do ASAP first, then Do soon, Do sometimes, then P1.
+  urgency: ['u1', 'u2', 'u3', 'p1'],
+};
+
+/** Names sorted by mode ('alpha', 'importance', 'urgency'); counts: name -> {p1, p2, p3, u1, u2, u3}. Ties go by name. */
+export function sortNames(names, mode, counts = {}) {
+  const keys = SORTS[mode] || [];
+  return [...names].sort((a, b) => {
+    for (const k of keys) {
+      const d = (counts[b]?.[k] || 0) - (counts[a]?.[k] || 0);
+      if (d) return d;
+    }
+    return byName(a, b);
+  });
+}
+
+/** Order map with the children of `parent` set to `names`. */
+export function setChildren(map, paths, parent, names) {
+  const next = new Map();
+  const kidsOf = (p) => paths.filter((x) => (x.includes('/') ? x.slice(0, x.lastIndexOf('/')) : '') === p).map((x) => x.split('/').pop());
+  for (const p of new Set(['', ...paths])) {
+    const list = orderChildren(map, p, kidsOf(p));
+    if (list.length) next.set(p, list);
+  }
+  next.set(parent, [...names]);
+  return next;
+}

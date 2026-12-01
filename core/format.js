@@ -27,6 +27,8 @@
 //     section's description.
 //   - Tokens in the task line: !p1..!p4 priority, !u1..!u4 urgency,
 //     @label, due:YYYY-MM-DD.
+//   - created:YYYY-MM-DD and modified:YYYY-MM-DD are set automatically when
+//     a task is added or changed (older tasks may have neither).
 //   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one day.
 //     No !u token means no urgency. Old Todoist-style labels @do_ASAP,
 //     @do_soon, @do_sometimes and @do_one_day are read as urgency too.
@@ -41,6 +43,8 @@ const URGENCY_LABELS = { doasap: 1, dosoon: 2, dosometimes: 3, dooneday: 4 };
 const labelKey = (l) => l.toLowerCase().replace(/[-_\s]/g, '');
 const LABEL_RE = /(^|\s)@([^\s@]+)/g;
 const DUE_RE = /(^|\s)due:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
+const CREATED_RE = /(^|\s)created:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
+const MODIFIED_RE = /(^|\s)modified:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
 
 let nextId = 1;
 export const newId = () => 't' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
@@ -58,6 +62,11 @@ export function parseTaskLine(text) {
   if (u) { urgency = Number(u[2]); rest = rest.replace(URGENCY_RE, '$1'); }
   const d = rest.match(DUE_RE);
   if (d) { due = d[2]; rest = rest.replace(DUE_RE, '$1'); }
+  let created = null, modified = null;
+  const c = rest.match(CREATED_RE);
+  if (c) { created = c[2]; rest = rest.replace(CREATED_RE, '$1'); }
+  const m = rest.match(MODIFIED_RE);
+  if (m) { modified = m[2]; rest = rest.replace(MODIFIED_RE, '$1'); }
   rest = rest.replace(LABEL_RE, (_, pre, name) => { if (!labels.includes(name)) labels.push(name); return pre; });
   labels = labels.filter((l) => {
     const level = URGENCY_LABELS[labelKey(l)];
@@ -66,7 +75,7 @@ export function parseTaskLine(text) {
     return false;
   });
   const title = rest.replace(/\s+/g, ' ').trim();
-  return { title, priority, urgency, labels, due };
+  return { title, priority, urgency, labels, due, created, modified };
 }
 
 export function makeTask(fields = {}) {
@@ -80,6 +89,8 @@ export function makeTask(fields = {}) {
     labels: [],
     due: null,
     description: '',
+    created: null,
+    modified: null,
     ...fields,
   };
 }
@@ -159,6 +170,8 @@ export function formatTaskLine(task) {
   if (task.urgency) parts.push('!u' + task.urgency);
   for (const l of task.labels || []) parts.push('@' + l.replace(/[\s@]+/g, '-'));
   if (task.due) parts.push('due:' + task.due);
+  if (task.created) parts.push('created:' + task.created);
+  if (task.modified) parts.push('modified:' + task.modified);
   return `- [${task.done ? 'x' : ' '}] ${parts.join(' ')}`;
 }
 

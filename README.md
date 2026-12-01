@@ -49,6 +49,11 @@ Optional section description.
   `@do_soon`, `@do_sometimes`, `@do_one_day` are read as urgency and
   rewritten as `!u` tags the next time that file is saved.
 - `@follow_up` is an ordinary label with its own sidebar shortcut.
+- `created:YYYY-MM-DD` and `modified:YYYY-MM-DD` are added automatically
+  when a task is added or changed (completing, editing, moving to another
+  section or project; not reordering). Tasks from before this feature have
+  no `created:` date until one is set by hand. Shown read-only in the task
+  view.
 - `## Heading` starts a section. Other lines are left alone.
 - Text under `# Title` (before the first task or section) is the project
   description; text under `## Heading` (before its first task) is the

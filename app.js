@@ -563,6 +563,15 @@ function refreshSheet() {
   drawTask(el);
 }
 
+/** "Created 3 Nov 2026 · Modified 1 Dec 2026", read-only. */
+function stampLine(task) {
+  const fmt = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const parts = [];
+  if (task.created) parts.push(`Created ${fmt(task.created)}`);
+  if (task.modified) parts.push(`Modified ${fmt(task.modified)}`);
+  return parts.length ? `<div class="t-stamps">${parts.join(' · ')}</div>` : '';
+}
+
 function drawTask(el) {
   const hit = ws.locate(sheet.id);
   if (!hit) return closeSheet();
@@ -590,6 +599,7 @@ function drawTask(el) {
         <button type="button" class="pill" data-s="move">${I.moveTo}Move to…</button>
       </div>
     </div>
+    ${stampLine(task)}
   </div>`;
   el.onclick = (e) => {
     if (e.target.closest('a')) return;

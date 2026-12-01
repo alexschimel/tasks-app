@@ -17,7 +17,9 @@ export const INBOX = 'Inbox';
 const fileOf = (project) => `${project}/${TASKS_FILE}`;
 const cleanName = (name) => String(name).replace(/[\/\\:*?"<>|#]+/g, '-').replace(/\s+/g, ' ').trim();
 const defaultText = (project) => (project === INBOX ? '# Inbox\n' : newProjectFile(project.split('/').pop()));
-const TASK_FIELDS = ['title', 'done', 'priority', 'urgency', 'labels', 'due', 'description'];
+const TASK_FIELDS = ['title', 'done', 'priority', 'urgency', 'labels', 'due', 'description', 'created', 'modified'];
+/** Today's date (local time) for the created:/modified: stamps. */
+const stamp = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
 const pickFields = (t) => Object.fromEntries(TASK_FIELDS.filter((k) => t[k] !== undefined).map((k) => [k, Array.isArray(t[k]) ? [...t[k]] : t[k]]));
 
 /** A network problem (worth retrying later) rather than a real error. */
@@ -80,6 +82,7 @@ export function applyOp(doc, op, liveId = null) {
       const hit = find();
       if (!hit) return null;
       hit.section.items.splice(hit.index, 1);
+      if (op.modified) hit.task.modified = op.modified;
       sectionOf(doc, op.section).items.push(hit.task);
       return hit.task;
     }
@@ -371,12 +374,16 @@ export class Workspace {
 
   addTask(project, fields, sectionName = null) {
     const id = fields.id || makeTask().id;
-    return this.run({ kind: 'add', project, section: sectionName || null, fields: pickFields(makeTask(fields)) }, id);
+    const today = stamp();
+    return this.run({ kind: 'add', project, section: sectionName || null, fields: pickFields(makeTask({ created: today, modified: today, ...fields })) }, id);
   }
 
   updateTask(project, id, changes) {
     const hit = this.liveHit(project, id);
-    return this.run({ kind: 'update', project, match: matchOf(this.doc(project), hit.task, hit.section), changes: pickFields(changes) }, id);
+    const c = pickFields(changes);
+    delete c.created; // set once, when the task is added
+    c.modified = stamp();
+    return this.run({ kind: 'update', project, match: matchOf(this.doc(project), hit.task, hit.section), changes: c }, id);
   }
 
   deleteTask(project, id) {
@@ -388,8 +395,8 @@ export class Workspace {
   async moveTask(fromProject, id, toProject, toSection = null) {
     const hit = this.liveHit(fromProject, id);
     const match = matchOf(this.doc(fromProject), hit.task, hit.section);
-    if (fromProject === toProject) return this.run({ kind: 'moveWithin', project: fromProject, match, section: toSection || null }, id);
-    const fields = pickFields(hit.task);
+    if (fromProject === toProject) return this.run({ kind: 'moveWithin', project: fromProject, match, section: toSection || null, modified: stamp() }, id);
+    const fields = { ...pickFields(hit.task), modified: stamp() };
     // Remove locally first so the id is free for the copy in the new project.
     const del = this.run({ kind: 'delete', project: fromProject, match }, id);
     const add = this.run({ kind: 'add', project: toProject, section: toSection || null, fields }, id);

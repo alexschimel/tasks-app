@@ -142,3 +142,27 @@ test('project and section descriptions', async () => {
   assert.equal(back.sections[1].description, 'Line one\n- [ ] not a task\n## not a section');
   assert.equal(back.sections[1].items.length, 1);
 });
+
+test('created and modified stamps', async () => {
+  const t = parseFile('- [ ] Call bank !p2 due:2026-12-05 created:2026-11-01 modified:2026-11-20\n').sections[0].items[0];
+  assert.equal(t.title, 'Call bank');
+  assert.equal(t.created, '2026-11-01');
+  assert.equal(t.modified, '2026-11-20');
+  const files = { 'P/tasks.md': '# P\n\n- [ ] Old task\n' };
+  const store = {
+    async listFiles() { return Object.keys(files).map((path) => ({ path, sha: files[path] })); },
+    async readFile(p) { return files[p]; },
+    async writeFile(p, x) { files[p] = x; return x; },
+  };
+  const ws = new Workspace(store);
+  await ws.sync();
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  const today = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+  await ws.addTask('P', { title: 'New' });
+  assert.match(files['P/tasks.md'], new RegExp(`- \\[ \\] New created:${today} modified:${today}`));
+  const old = ws.doc('P').sections[0].items[0];
+  await ws.placeTask('P', old.id, null, null);                  // reordering is not a change
+  assert.match(files['P/tasks.md'], /- \[ \] Old task\n/);
+  await ws.updateTask('P', old.id, { priority: 1, created: '1999-01-01' });
+  assert.match(files['P/tasks.md'], new RegExp(`- \\[ \\] Old task !p1 modified:${today}\n`)); // no invented created date
+});

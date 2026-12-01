@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { GitHubStore, b64encode, b64decode } from '../core/github.js';
 import { Workspace } from '../core/workspace.js';
+// The created:/modified: stamps depend on today's date; tests check them separately.
+const plain = (t) => t.replace(/ (created|modified):\d{4}-\d{2}-\d{2}/g, '');
 
 function fakeGitHub() {
   const blobs = new Map(); const trees = new Map(); const commits = new Map();
@@ -59,11 +61,11 @@ test('GitHub store end to end with a space folder', async () => {
   const ws = new Workspace(store);
   await ws.sync(); // empty repo
   const t = await ws.addTask('Inbox', { title: 'Café ☕ run', priority: 1 });
-  assert.equal(gh.read('home/Inbox/tasks.md'), '# Inbox\n\n- [ ] Café ☕ run !p1\n');
+  assert.equal(plain(gh.read('home/Inbox/tasks.md')), '# Inbox\n\n- [ ] Café ☕ run !p1\n');
   await ws.addProject('Garden', null);
   await ws.addTask('Garden', { title: 'Mow' }, 'Summer');
   await ws.moveProject('Garden', 'Outside/Yard');
-  assert.equal(gh.read('home/Outside/Yard/tasks.md'), '# Yard\n\n## Summer\n\n- [ ] Mow\n');
+  assert.equal(plain(gh.read('home/Outside/Yard/tasks.md')), '# Yard\n\n## Summer\n\n- [ ] Mow\n');
   assert.ok(!gh.files().has('home/Garden/tasks.md'));
 
   // A second device makes an edit; our stale write is replayed on top of it, so both survive.
@@ -71,7 +73,7 @@ test('GitHub store end to end with a space folder', async () => {
   await other.sync();
   await other.addTask('Inbox', { title: 'From phone' });
   await ws.updateTask('Inbox', t.id, { done: true });
-  assert.equal(gh.read('home/Inbox/tasks.md'), '# Inbox\n\n- [x] Café ☕ run !p1\n- [ ] From phone\n');
+  assert.equal(plain(gh.read('home/Inbox/tasks.md')), '# Inbox\n\n- [x] Café ☕ run !p1\n- [ ] From phone\n');
   assert.equal(ws.pending.length, 0);
 
   await ws.deleteProject('Outside');
@@ -119,8 +121,8 @@ test('offline edits are queued, survive a restart, and merge when back online', 
   await reopened.sync();
   assert.equal(reopened.pending.length, 0);
   assert.equal(reopened.offline, false);
-  assert.equal(gh.read('work/Inbox/tasks.md'), '# Inbox\n\n- [x] Email Sam\n- [ ] Book meeting room !p2\n- [ ] From the Dot\n');
-  assert.equal(gh.read('work/Projects/tasks.md'), '# Projects\n\n## Next\n\n- [ ] Draft plan !u1\n');
-  assert.equal(gh.read('work/Hiring/tasks.md'), '# Hiring\n');
+  assert.equal(plain(gh.read('work/Inbox/tasks.md')), '# Inbox\n\n- [x] Email Sam\n- [ ] Book meeting room !p2\n- [ ] From the Dot\n');
+  assert.equal(plain(gh.read('work/Projects/tasks.md')), '# Projects\n\n## Next\n\n- [ ] Draft plan !u1\n');
+  assert.equal(plain(gh.read('work/Hiring/tasks.md')), '# Hiring\n');
   assert.deepEqual(reopened.tree().map((n) => n.name), ['Hiring', 'Projects']);
 });

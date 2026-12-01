@@ -539,3 +539,5 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); }
 }
 .drag-ghost .row-actions { opacity: 0 !important; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
+
+.t-stamps { color: var(--faint); font-size: 12px; text-align: center; padding: 10px 4px 2px; }

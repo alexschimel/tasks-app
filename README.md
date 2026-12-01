@@ -100,6 +100,11 @@ task count. It opens the project's actions (description, sections,
 sub-project, rename, move, bin completed tasks, delete) without leaving the
 view you are in.
 
+A project's # (or arrow, for a project with sub-projects) takes the colour
+of its highest open priority: P1 red, else P2, else P3. A stopwatch next to
+it means at least one open Do ASAP task. Sub-tasks count. A collapsed
+project also reflects its sub-projects.
+
 The order is kept in `project-order.md` at the top of the space, as a
 nested list of project names (indented = sub-project). Projects not listed
 come after the listed ones, by name. The file is optional.

@@ -299,13 +299,34 @@ function renderSidebar() {
   const item = (active, attrs, glyph, name, count) =>
     `<button class="nav-item ${active ? 'active' : ''}" ${attrs}><span class="glyph">${glyph}</span><span class="name">${esc(name)}</span><span class="count">${count || ''}</span></button>`;
 
+  // Highest open priority and any Do ASAP per project, to flag projects that need attention.
+  const flags = new Map();
+  for (const x of all) {
+    const f = flags.get(x.project) || { p: 4, asap: false };
+    f.p = Math.min(f.p, x.task.priority || 4);
+    f.asap ||= x.task.urgency === 1;
+    flags.set(x.project, f);
+  }
+  // An open project shows its own tasks; a collapsed one also shows its sub-projects'.
+  const flagOf = (path, deep) => {
+    const f = { p: 4, asap: false };
+    for (const [k, g] of flags) {
+      if (k !== path && !(deep && k.startsWith(path + '/'))) continue;
+      f.p = Math.min(f.p, g.p);
+      f.asap ||= g.asap;
+    }
+    return f;
+  };
   const tree = (nodes, depth) => nodes.map((n) => {
     const open = !state.collapsed.has(n.path);
     const active = v.type === 'project' && v.path === n.path;
+    const f = flagOf(n.path, !open);
+    const pc = f.p < 4 ? ` p${f.p}` : '';
     const twisty = n.children.length
-      ? `<span class="twisty ${open ? 'open' : ''}" data-toggle="${esc(n.path)}">${I.chev}</span>`
-      : '<span class="hash">#</span>';
-    return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="nav-more" data-project-menu="${esc(n.path)}" role="button" aria-label="Project options">${I.more}</span></button>`
+      ? `<span class="twisty${pc} ${open ? 'open' : ''}" data-toggle="${esc(n.path)}">${I.chev}</span>`
+      : `<span class="hash${pc}">#</span>`;
+    const asap = f.asap ? `<span class="nav-asap" title="${esc(URGENCY[1])}">${I.urgency}</span>` : '';
+    return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}${asap}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="nav-more" data-project-menu="${esc(n.path)}" role="button" aria-label="Project options">${I.more}</span></button>`
       + (open ? tree(n.children, depth + 1) : '');
   }).join('');
 

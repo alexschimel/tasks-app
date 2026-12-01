@@ -27,7 +27,7 @@ A `tasks.md` file:
 ```markdown
 # Personal
 
-Optional notes about the project.
+Optional project description.
 
 - [ ] Renew passport !p1 !u2 @admin due:2026-12-01
   The description is indented under the task.
@@ -35,6 +35,8 @@ Optional notes about the project.
 - [x] Something already done
 
 ## Someday
+
+Optional section description.
 
 - [ ] Learn to make sourdough
 ```
@@ -48,6 +50,11 @@ Optional notes about the project.
   rewritten as `!u` tags the next time that file is saved.
 - `@follow_up` is an ordinary label with its own sidebar shortcut.
 - `## Heading` starts a section. Other lines are left alone.
+- Text under `# Title` (before the first task or section) is the project
+  description; text under `## Heading` (before its first task) is the
+  section description. Both are edited from the project and section menus.
+  A description line that would look like a task or heading is saved with a
+  leading `\` so it stays text.
 - Projects are folders: create, rename or move folders by hand and the app
   follows. Rename/move/delete in the app is one Git commit, so history keeps
   everything.

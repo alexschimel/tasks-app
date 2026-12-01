@@ -125,3 +125,20 @@ test('drag and drop places a task, merging with remote edits', async () => {
   applyOp(doc, { kind: 'place', match: { title: 'A', section: null, nth: 0 }, section: null, before: { title: 'X', section: null, nth: 0 } });
   assert.equal(serializeFile(doc), '- [ ] A\n- [ ] X\n- [ ] C\n');
 });
+
+test('project and section descriptions', async () => {
+  const { projectDescription, setProjectDescription } = await import('../core/format.js');
+  const text = '# Trip\n\nPlanning the summer trip.\n\nBudget 2k.\n\n- [ ] Book\n\n## Packing\n\nCheck the weather first.\n\n- [ ] Socks\n';
+  const doc = parseFile(text);
+  assert.equal(projectDescription(doc), 'Planning the summer trip.\n\nBudget 2k.');
+  assert.equal(doc.sections[1].description, 'Check the weather first.');
+  assert.equal(serializeFile(doc), text);
+  setProjectDescription(doc, '');
+  doc.sections[1].description = 'Line one\n- [ ] not a task\n## not a section';
+  const out = serializeFile(doc);
+  assert.equal(out, '# Trip\n\n- [ ] Book\n\n## Packing\n\nLine one\n\\- [ ] not a task\n\\## not a section\n\n- [ ] Socks\n');
+  const back = parseFile(out);
+  assert.equal(back.sections.length, 2);
+  assert.equal(back.sections[1].description, 'Line one\n- [ ] not a task\n## not a section');
+  assert.equal(back.sections[1].items.length, 1);
+});

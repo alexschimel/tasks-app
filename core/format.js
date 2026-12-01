@@ -14,12 +14,17 @@
 //
 //   ## Weekend
 //
+//   Optional notes about the section.
+//
 //   - [ ] Another task @shop
 //
 // Rules:
 //   - Top-level "- [ ]" / "- [x]" lines are tasks ("*" bullets work too).
 //   - Indented lines right under a task are its description (kept verbatim).
 //   - "## Heading" starts a section. Anything else is kept as-is.
+//   - Text between "# Title" and the first task or section is the project's
+//     description; text between "## Section" and its first task is that
+//     section's description.
 //   - Tokens in the task line: !p1..!p4 priority, !u1..!u4 urgency,
 //     @label, due:YYYY-MM-DD.
 //   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one day.
@@ -130,14 +135,19 @@ export function parseFile(text = '') {
     const s = line.match(SECTION_RE);
     if (s) {
       inPreamble = false;
-      section = { name: s[1], items: [] };
+      section = { name: s[1], items: [], description: '', _desc: [] };
       doc.sections.push(section);
       continue;
     }
     if (inPreamble) { doc.preamble.push(line); continue; }
+    if (section._desc && !section.items.length) { section._desc.push(line); continue; }
     if (!blank) section.items.push({ kind: 'raw', id: newId(), text: line });
   }
   finishTask();
+  for (const sec of doc.sections) {
+    if (sec._desc) sec.description = unescapeLines(sec._desc.join('\n').trim());
+    delete sec._desc;
+  }
   while (doc.preamble.length && doc.preamble[doc.preamble.length - 1].trim() === '') doc.preamble.pop();
   while (doc.preamble.length && doc.preamble[0].trim() === '') doc.preamble.shift();
   return doc;
@@ -172,10 +182,26 @@ export function serializeFile(doc) {
       return;
     }
     out.push('## ' + s.name, '');
+    if (s.description && s.description.trim()) out.push(...safeLines(s.description), '');
     if (s.items.length) { writeItems(s.items); out.push(''); }
   });
   while (out.length && out[out.length - 1] === '') out.pop();
   return out.join('\n') + '\n';
+}
+
+const unescapeLines = (text) => text.replace(/^\\(?=[-*+] \[|#)/gm, '');
+// Description text must not be read back as a task or a section.
+const safeLines = (text) => text.replace(/\s+$/, '').split('\n').map((l) => (TASK_RE.test(l) || /^#{1,6}\s/.test(l) ? '\\' + l : l));
+
+/** The project's description: the text under its "# Title". */
+export function projectDescription(doc) {
+  return unescapeLines(doc.preamble.filter((l, i) => !(i === 0 && /^#\s/.test(l))).join('\n').trim());
+}
+
+export function setProjectDescription(doc, text) {
+  const head = doc.preamble.length && /^#\s/.test(doc.preamble[0]) ? [doc.preamble[0]] : [];
+  const body = String(text || '').trim();
+  doc.preamble = body ? [...head, ...(head.length ? [''] : []), ...safeLines(body)] : head;
 }
 
 /** A fresh file for a new project. */

@@ -2,7 +2,7 @@ import { Workspace, INBOX, isNetworkError } from './core/workspace.js';
 import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
 import { parseQuickAdd, isoDate } from './core/quickadd.js';
-import { compareTasks, URGENCY } from './core/format.js';
+import { compareTasks, URGENCY, projectDescription } from './core/format.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, el = document) => el.querySelector(s);
@@ -288,6 +288,7 @@ function renderSidebar() {
     + item(v.type === 'today', 'data-view="today"', I.today, 'Today', todayCount)
     + item(v.type === 'upcoming', 'data-view="upcoming"', I.upcoming, 'Upcoming', '')
     + item(v.type === 'asap', 'data-view="asap"', urgencyIcon(1), URGENCY[1], all.filter((x) => x.task.urgency === 1).length)
+    + item(v.type === 'p1', 'data-view="p1"', `<span class="uic" style="color:var(--p1)">${I.flagFill}</span>`, 'Priority 1', all.filter((x) => x.task.priority === 1).length)
     + item(v.type === 'followup', 'data-view="followup"', `<span class="uic follow">${I.tag}</span>`, 'Follow up', all.filter((x) => x.task.labels.some(isFollowUp)).length)
     + `<div class="nav-head">Projects<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
@@ -358,14 +359,15 @@ function renderMain() {
     title.innerHTML = (parent ? `<span class="crumb">${esc(parent)}</span>` : '') + esc(projName(path));
     document.title = projName(path) + ' · Tasks';
     const doc = ws.doc(path);
-    const notes = doc.preamble.filter((l, i) => !(i === 0 && /^#\s/.test(l))).join('\n').trim();
-    if (notes) html += `<p class="preamble">${esc(notes)}</p>`;
+    const notes = projectDescription(doc);
+    if (notes) html += `<div class="desc-block preamble" data-action="edit-project-desc">${esc(notes)}</div>`;
     doc.sections.forEach((s, i) => {
       const key = `${path}::${i}`;
       const tasks = s.items.filter((t) => t.kind === 'task' && visible(t));
       const open = s.items.filter((t) => t.kind === 'task' && !t.done).length;
       html += `<section class="section" data-section="${i}">`;
       if (i > 0) html += `<div class="section-head"><span class="title">${esc(s.name)}</span><span class="count">${open || ''}</span><button class="icon" data-action="section-menu" aria-label="Section options">${I.more}</button></div>`;
+      if (i > 0 && s.description) html += `<div class="desc-block section-desc" data-action="edit-section-desc">${esc(s.description)}</div>`;
       html += `<ul class="tasks">${tasks.map((t) => taskRow(t, path)).join('')}</ul>`;
       html += state.inlineAdd === key ? inlineAddForm(key) : `<button class="add-task" data-action="add-inline" data-key="${esc(key)}">${I.plus}Add task</button>`;
       html += '</section>';
@@ -400,8 +402,10 @@ function renderMain() {
     if (!items.length || (v.type === 'today' && !groups.get([...groups.keys()].find((k) => k.startsWith('Today')))?.length && !overdue.length)) {
       html += emptyState(v.type === 'today' ? 'Nothing due today' : 'Nothing scheduled', 'Tasks with a date show up here.');
     }
-  } else if (v.type === 'label' || v.type === 'asap' || v.type === 'followup') {
-    const spec = v.type === 'asap'
+  } else if (v.type === 'label' || v.type === 'asap' || v.type === 'followup' || v.type === 'p1') {
+    const spec = v.type === 'p1'
+      ? { title: 'Priority 1', match: (t) => t.priority === 1, empty: 'Nothing at priority 1', hint: 'Set priority 1 on a task, or type p1 when adding one.' }
+      : v.type === 'asap'
       ? { title: URGENCY[1], match: (t) => t.urgency === 1, empty: 'Nothing marked Do ASAP', hint: 'Set urgency on a task, or type u1 when adding one.' }
       : v.type === 'followup'
         ? { title: 'Follow up', match: (t) => t.labels.some(isFollowUp), empty: 'Nothing to follow up', hint: 'Add the follow_up label to a task to see it here.' }
@@ -899,7 +903,7 @@ function quickAdd() {
   const base = {
     project: v.type === 'project' ? v.path : INBOX,
     section: null,
-    priority: 4,
+    priority: v.type === 'p1' ? 1 : 4,
     urgency: v.type === 'asap' ? 1 : null,
     due: v.type === 'today' ? t : null,
     labels: v.type === 'label' ? [v.name] : v.type === 'followup' ? [followUpLabel()] : [],
@@ -1031,7 +1035,10 @@ function viewMenu(anchor) {
   const v = state.view;
   const items = [];
   if (v.type === 'project') {
-    items.push({ label: 'Add section', icon: I.plus, action: addSection });
+    items.push(
+      { label: projectDescription(ws.doc(v.path)) ? 'Edit description' : 'Add description', icon: I.text, action: editProjectDesc },
+      { label: 'Add section', icon: I.plus, action: addSection },
+    );
     if (v.path !== INBOX) {
       items.push(
         { label: 'Add sub-project', icon: I.folder, action: () => newProject(v.path) },
@@ -1044,6 +1051,38 @@ function viewMenu(anchor) {
   }
   items.push({ label: state.showDone ? 'Hide completed' : 'Show completed', icon: I.done, action: toggleShowDone });
   showMenu(anchor, items);
+}
+
+/** Multi-line text editor in a dialog. Resolves to the text, or null on cancel. */
+function askText({ title, value = '' }) {
+  return new Promise((resolve) => {
+    openDialog(`<form class="dlg"><div class="dlg-head"><h2>${esc(title)}</h2></div>
+      <div class="dlg-body"><textarea name="v" class="desc-input" rows="5" placeholder="Description">${esc(value)}</textarea></div>
+      <div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Save</button></div></form>`);
+    const f = dlg.querySelector('form');
+    const ta = f.v;
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    let done = false;
+    f.onsubmit = (e) => { e.preventDefault(); done = true; closeDialog(); resolve(ta.value.replace(/\s+$/, '')); };
+    f.querySelector('[data-x]').onclick = () => closeDialog();
+    dlg.addEventListener('close', () => { if (!done) resolve(null); }, { once: true });
+  });
+}
+
+async function editProjectDesc() {
+  const path = state.view.path;
+  const cur = projectDescription(ws.doc(path));
+  const text = await askText({ title: `${projName(path)} description`, value: cur });
+  if (text != null && text.trim() !== cur) write(() => ws.setProjectDescription(path, text));
+}
+
+async function editSectionDesc(idx) {
+  const path = state.view.path;
+  const sec = ws.doc(path).sections[idx];
+  if (!sec?.name) return;
+  const name = sec.name;
+  const text = await askText({ title: `${name} description`, value: sec.description || '' });
+  if (text != null && text.trim() !== (sec.description || '')) write(() => ws.setSectionDescription(path, name, text));
 }
 
 async function addSection() {
@@ -1096,6 +1135,7 @@ function sectionMenu(anchor, idx) {
   const path = state.view.path;
   const name = ws.doc(path).sections[idx].name;
   showMenu(anchor, [
+    { label: ws.doc(path).sections[idx].description ? 'Edit description' : 'Add description', icon: I.text, action: () => editSectionDesc(idx) },
     { label: 'Rename section', icon: I.edit, action: async () => {
       const res = await ask({ title: 'Rename section', label: 'Name', value: name });
       if (res?.value) write(() => ws.renameSection(path, name, res.value));
@@ -1252,6 +1292,8 @@ $('#content').addEventListener('click', (e) => {
   else if (act === 'add-inline') { state.inlineAdd = actEl.dataset.key; renderMain(); }
   else if (act === 'cancel-add') { state.inlineAdd = null; renderMain(); }
   else if (act === 'add-section') addSection();
+  else if (act === 'edit-project-desc') editProjectDesc();
+  else if (act === 'edit-section-desc') editSectionDesc(Number(actEl.closest('[data-section]').dataset.section));
   else if (act === 'section-menu') sectionMenu(actEl, Number(actEl.closest('[data-section]').dataset.section));
 });
 $('#content').addEventListener('input', (e) => { if (e.target.form?.classList.contains('inline-add')) updateInlineChips(e.target.form); });

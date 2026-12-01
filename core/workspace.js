@@ -9,7 +9,7 @@
 // of the file, so edits made offline, or on another device in the meantime,
 // are merged instead of one side overwriting the other.
 
-import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks } from './format.js';
+import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, setProjectDescription } from './format.js';
 
 export const TASKS_FILE = 'tasks.md';
 export const INBOX = 'Inbox';
@@ -118,6 +118,12 @@ export function applyOp(doc, op, liveId = null) {
       if (!op.deleteTasks) doc.sections[0].items.push(...s.items);
       return null;
     }
+    case 'projectDescription': setProjectDescription(doc, op.text); return null;
+    case 'sectionDescription': {
+      const s = sectionOf(doc, op.name, false);
+      if (s && s.name) s.description = String(op.text || '').trim();
+      return null;
+    }
     case 'createProject': return null; // the file is created by the write itself
     default: return null;
   }
@@ -137,6 +143,8 @@ function describe(ops) {
     case 'renameSection': return `Rename section: ${op.to}`;
     case 'deleteSection': return `Delete section: ${op.name}`;
     case 'createProject': return `Add project: ${op.project}`;
+    case 'projectDescription': return `Edit description: ${op.project}`;
+    case 'sectionDescription': return `Edit description: ${op.name}`;
     default: return `Update ${op.project}`;
   }
 }
@@ -408,6 +416,14 @@ export class Workspace {
     // task above it no longer counts.
     if (anchor && anchor.task.title === hit.task.title && anchor.section === hit.section && hit.index < anchor.index) op.before.nth -= 1;
     return this.run(op, id);
+  }
+
+  setProjectDescription(project, text) {
+    return this.run({ kind: 'projectDescription', project, text });
+  }
+
+  setSectionDescription(project, name, text) {
+    return this.run({ kind: 'sectionDescription', project, name, text });
   }
 
   addSection(project, name) {

@@ -9,15 +9,31 @@
 // of the file, so edits made offline, or on another device in the meantime,
 // are merged instead of one side overwriting the other.
 
-import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, setProjectDescription } from './format.js';
+import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
 
 export const TASKS_FILE = 'tasks.md';
 export const INBOX = 'Inbox';
 
+// The Bin: deleted things are moved here instead of being removed.
+//   Bin/tasks.md            deleted tasks. Each "## Project/Path > Section"
+//                           heading says where its tasks came from; each task
+//                           carries deleted:YYYY-MM-DD.
+//   Bin/<Project/Path>/     a deleted project folder, as it was. Its tasks.md
+//                           front matter has "deleted:" and "from:" (the path
+//                           to restore it to).
+export const BIN = 'Bin';
+export const isBin = (p) => p === BIN || p.startsWith(BIN + '/');
+const BIN_TEXT = '# Bin\n\nDeleted items. Each heading says where its tasks came from.\n';
+const binSection = (project, section) => (section ? `${project} > ${section}` : project);
+export const binOrigin = (heading) => {
+  const [project, ...rest] = String(heading || INBOX).split(' > ');
+  return { project: project || INBOX, section: rest.join(' > ') || null };
+};
+
 const fileOf = (project) => `${project}/${TASKS_FILE}`;
 const cleanName = (name) => String(name).replace(/[\/\\:*?"<>|#]+/g, '-').replace(/\s+/g, ' ').trim();
-const defaultText = (project) => (project === INBOX ? '# Inbox\n' : newProjectFile(project.split('/').pop()));
-const TASK_FIELDS = ['title', 'done', 'priority', 'urgency', 'labels', 'due', 'description', 'created', 'modified'];
+const defaultText = (project) => (project === INBOX ? '# Inbox\n' : project === BIN ? BIN_TEXT : newProjectFile(project.split('/').pop()));
+const TASK_FIELDS = ['title', 'done', 'priority', 'urgency', 'labels', 'due', 'description', 'created', 'modified', 'deleted'];
 /** Today's date (local time) for the created:/modified: stamps. */
 const stamp = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
 const pickFields = (t) => Object.fromEntries(TASK_FIELDS.filter((k) => t[k] !== undefined).map((k) => [k, Array.isArray(t[k]) ? [...t[k]] : t[k]]));
@@ -141,9 +157,9 @@ function describe(ops) {
   const op = ops[0];
   const t = op.fields?.title || op.changes?.title || op.match?.title || '';
   switch (op.kind) {
-    case 'add': return `Add task: ${t}`;
+    case 'add': return op.project === BIN ? `Move to Bin: ${t}` : op.fields?.restored ? `Restore task: ${t}` : `Add task: ${t}`;
     case 'update': return `${op.changes.done === true ? 'Complete' : op.changes.done === false && Object.keys(op.changes).length === 1 ? 'Reopen' : 'Edit'} task: ${t}`;
-    case 'delete': return `Delete task: ${t}`;
+    case 'delete': return op.project === BIN ? `Restore from Bin: ${t}` : `Delete task: ${t}`;
     case 'moveWithin': return `Move task: ${t}`;
     case 'reorder': case 'place': return `Reorder tasks: ${t}`;
     case 'addSection': return `Add section: ${op.name}`;
@@ -313,6 +329,7 @@ export class Workspace {
   tree() {
     const paths = new Set([...this.folders, ...this.projects.keys()]);
     paths.delete(INBOX);
+    for (const p of [...paths]) if (isBin(p)) paths.delete(p);
     const nodes = new Map();
     const roots = [];
     for (const p of [...paths].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))) {
@@ -332,7 +349,7 @@ export class Workspace {
   /** Every task in the space: [{ task, section, project }] */
   everyTask() {
     const res = [];
-    for (const [project, p] of this.projects) if (p.doc) for (const t of allTasks(p.doc)) res.push({ ...t, project });
+    for (const [project, p] of this.projects) if (p.doc && !isBin(project)) for (const t of allTasks(p.doc)) res.push({ ...t, project });
     return res;
   }
 
@@ -390,9 +407,76 @@ export class Workspace {
     return this.run({ kind: 'update', project, match: matchOf(this.doc(project), hit.task, hit.section), changes: c }, id);
   }
 
+  /** Apply several operations locally, then save them (consecutive ones per file go in one commit). */
+  async runMany(list) {
+    let result = null;
+    for (const [op, liveId] of list) {
+      if (!this.projects.has(op.project)) this.projects.set(op.project, { sha: null, base: null, doc: parseFile(defaultText(op.project)) });
+      const e = this.projects.get(op.project);
+      if (!e.doc) this.rebuild(op.project);
+      result = applyOp(e.doc, op, liveId) || result;
+      this.pending.push(op);
+      this.addFolders(op.project);
+    }
+    this.saveToCache();
+    await this.flush();
+    return result;
+  }
+
+  /** "Delete" = move to the Bin. */
   deleteTask(project, id) {
-    const hit = this.liveHit(project, id);
-    return this.run({ kind: 'delete', project, match: matchOf(this.doc(project), hit.task, hit.section) }, id);
+    return this.binTasks(project, [id]);
+  }
+
+  /** Move tasks of one project to the Bin. */
+  binTasks(project, ids) {
+    const doc = this.doc(project);
+    const today = stamp();
+    const dels = [], adds = [];
+    for (const id of ids) {
+      const hit = this.liveHit(project, id);
+      dels.push([{ kind: 'delete', project, match: matchOf(doc, hit.task, hit.section) }, id]);
+      adds.push([{ kind: 'add', project: BIN, section: binSection(project, hit.section.name), fields: { ...pickFields(hit.task), deleted: today } }, id]);
+    }
+    // Take them all out first (one commit), then add them to the Bin (one commit).
+    return this.runMany([...dels, ...adds]);
+  }
+
+  /** Move every completed task of a project to the Bin. Returns how many. */
+  async binCompleted(project) {
+    const ids = allTasks(this.doc(project)).filter((x) => x.task.done).map((x) => x.task.id);
+    if (ids.length) await this.binTasks(project, ids);
+    return ids.length;
+  }
+
+  /** Put a task from the Bin back where it came from. */
+  restoreTask(id) {
+    const hit = this.liveHit(BIN, id);
+    const { project, section } = binOrigin(hit.section.name);
+    const fields = pickFields(hit.task);
+    delete fields.deleted;
+    return this.runMany([
+      [{ kind: 'delete', project: BIN, match: matchOf(this.doc(BIN), hit.task, hit.section) }, id],
+      [{ kind: 'add', project, section, fields }, id],
+    ]);
+  }
+
+  /** What is in the Bin: tasks, and whole projects. Newest first. */
+  binItems() {
+    const items = [];
+    for (const { task, section } of allTasks(this.doc(BIN))) {
+      const o = binOrigin(section.name);
+      items.push({ kind: 'task', id: task.id, task, from: o.project, section: o.section, deleted: task.deleted || '' });
+    }
+    for (const [path, p] of this.projects) {
+      if (!path.startsWith(BIN + '/') || !p.doc) continue;
+      const f = frontMatterFields(p.doc);
+      if (!f.deleted && !f.from) continue;
+      const count = [...this.projects].filter(([q, e]) => (q === path || q.startsWith(path + '/')) && e.doc)
+        .reduce((n, [, e]) => n + allTasks(e.doc).length, 0);
+      items.push({ kind: 'project', path, from: f.from || path.slice(BIN.length + 1), deleted: f.deleted || '', count });
+    }
+    return items.sort((a, b) => (a.deleted < b.deleted ? 1 : a.deleted > b.deleted ? -1 : 0));
   }
 
   /** Move a task to another project and/or section. */
@@ -445,9 +529,17 @@ export class Workspace {
     return this.run({ kind: 'renameSection', project, from: oldName, to: cleanName(newName) });
   }
 
-  /** Delete a section; its tasks move to the top of the project. */
-  deleteSection(project, name, deleteTasks = false) {
-    return this.run({ kind: 'deleteSection', project, name, deleteTasks });
+  /** Delete a section; its tasks go to the Bin (or, with keepTasks, to the top of the project). */
+  deleteSection(project, name, keepTasks = false) {
+    const sec = this.doc(project).sections.find((x) => x.name === name);
+    if (!sec) return null;
+    const tasks = sec.items.filter((t) => t.kind === 'task');
+    if (keepTasks || !tasks.length) return this.run({ kind: 'deleteSection', project, name, deleteTasks: false });
+    const today = stamp();
+    return this.runMany([
+      [{ kind: 'deleteSection', project, name, deleteTasks: true }],
+      ...tasks.map((t) => [{ kind: 'add', project: BIN, section: binSection(project, name), fields: { ...pickFields(t), deleted: today } }, t.id]),
+    ]);
   }
 
   /** Create a project (optionally inside parent). Works offline. Returns its path. */
@@ -455,6 +547,7 @@ export class Workspace {
     name = cleanName(name);
     if (!name) throw new Error('Project name is empty');
     const path = parent ? `${parent}/${name}` : name;
+    if (isBin(path)) throw new Error(`"${BIN}" is where deleted things go. Please pick another name.`);
     if (this.projects.has(path)) return path;
     await this.run({ kind: 'createProject', project: path });
     return path;
@@ -471,6 +564,7 @@ export class Workspace {
     newPath = newPath.split('/').map(cleanName).filter(Boolean).join('/');
     if (!newPath || newPath === path) return path;
     if (newPath.startsWith(path + '/')) throw new Error("A project can't go inside itself");
+    if (isBin(newPath)) throw new Error(`"${BIN}" is where deleted things go. Please pick another name.`);
     await this.needOnline();
     const files = await this.store.listFiles();
     const changes = files
@@ -493,12 +587,46 @@ export class Workspace {
     return newPath;
   }
 
-  /** Delete a project and its sub-projects. */
+  /** Delete a project and its sub-projects: the folder moves to the Bin. */
   async deleteProject(path) {
     await this.needOnline();
     const files = await this.store.listFiles();
-    const changes = files.filter((f) => f.path.startsWith(path + '/')).map((f) => ({ path: f.path, delete: true }));
-    if (changes.length) await this.store.commit(changes, `Delete project: ${path}`);
+    const inside = files.filter((f) => f.path.startsWith(path + '/'));
+    if (!inside.length) { await this.sync(); return; }
+    let dest = `${BIN}/${path}`;
+    for (let n = 2; files.some((f) => f.path.startsWith(dest + '/')); n++) dest = `${BIN}/${path} (${n})`;
+    const changes = inside.filter((f) => f.path !== fileOf(path)).map((f) => ({ path: dest + f.path.slice(path.length), from: f.path }));
+    const own = inside.find((f) => f.path === fileOf(path));
+    const doc = parseFile(own ? await this.store.readFile(own.path, own.sha) : defaultText(path));
+    setFrontMatterFields(doc, { deleted: stamp(), from: path });
+    changes.push({ path: fileOf(dest), text: serializeFile(doc) });
+    if (own) changes.push({ path: own.path, delete: true });
+    await this.store.commit(changes, `Delete project: ${path} (moved to ${BIN})`);
+    await this.sync();
+  }
+
+  /** Put a project from the Bin back at its old path. Returns that path. */
+  async restoreProject(binPath) {
+    await this.needOnline();
+    const doc = this.doc(binPath);
+    const to = frontMatterFields(doc).from || binPath.slice(BIN.length + 1);
+    if (this.projects.has(to) || this.folders.has(to)) throw new Error(`There is already a project at ${to.split('/').join(' / ')}. Rename or move it first.`);
+    const files = await this.store.listFiles();
+    const changes = files.filter((f) => f.path.startsWith(binPath + '/') && f.path !== fileOf(binPath))
+      .map((f) => ({ path: to + f.path.slice(binPath.length), from: f.path }));
+    setFrontMatterFields(doc, { deleted: null, from: null });
+    changes.push({ path: fileOf(binPath), delete: true }, { path: fileOf(to), text: serializeFile(doc) });
+    await this.store.commit(changes, `Restore project: ${to}`);
+    await this.sync();
+    return to;
+  }
+
+  /** Delete everything in the Bin for good (Git history still has it). */
+  async emptyBin() {
+    await this.needOnline();
+    const files = await this.store.listFiles();
+    const changes = files.filter((f) => isBin(f.path.split('/').slice(0, -1).join('/'))).map((f) => ({ path: f.path, delete: true }));
+    if (changes.length) await this.store.commit(changes, 'Empty bin');
     await this.sync();
   }
 }

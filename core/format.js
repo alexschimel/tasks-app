@@ -29,6 +29,8 @@
 //     @label, due:YYYY-MM-DD.
 //   - created:YYYY-MM-DD and modified:YYYY-MM-DD are set automatically when
 //     a task is added or changed (older tasks may have neither).
+//   - Deleted items go to the Bin folder (see workspace.js); a binned task
+//     carries deleted:YYYY-MM-DD.
 //   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one day.
 //     No !u token means no urgency. Old Todoist-style labels @do_ASAP,
 //     @do_soon, @do_sometimes and @do_one_day are read as urgency too.
@@ -45,6 +47,7 @@ const LABEL_RE = /(^|\s)@([^\s@]+)/g;
 const DUE_RE = /(^|\s)due:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
 const CREATED_RE = /(^|\s)created:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
 const MODIFIED_RE = /(^|\s)modified:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
+const DELETED_RE = /(^|\s)deleted:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
 
 let nextId = 1;
 export const newId = () => 't' + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
@@ -67,6 +70,9 @@ export function parseTaskLine(text) {
   if (c) { created = c[2]; rest = rest.replace(CREATED_RE, '$1'); }
   const m = rest.match(MODIFIED_RE);
   if (m) { modified = m[2]; rest = rest.replace(MODIFIED_RE, '$1'); }
+  let deleted = null;
+  const x = rest.match(DELETED_RE);
+  if (x) { deleted = x[2]; rest = rest.replace(DELETED_RE, '$1'); }
   rest = rest.replace(LABEL_RE, (_, pre, name) => { if (!labels.includes(name)) labels.push(name); return pre; });
   labels = labels.filter((l) => {
     const level = URGENCY_LABELS[labelKey(l)];
@@ -75,7 +81,7 @@ export function parseTaskLine(text) {
     return false;
   });
   const title = rest.replace(/\s+/g, ' ').trim();
-  return { title, priority, urgency, labels, due, created, modified };
+  return { title, priority, urgency, labels, due, created, modified, ...(deleted ? { deleted } : {}) };
 }
 
 export function makeTask(fields = {}) {
@@ -172,6 +178,7 @@ export function formatTaskLine(task) {
   if (task.due) parts.push('due:' + task.due);
   if (task.created) parts.push('created:' + task.created);
   if (task.modified) parts.push('modified:' + task.modified);
+  if (task.deleted) parts.push('deleted:' + task.deleted);
   return `- [${task.done ? 'x' : ' '}] ${parts.join(' ')}`;
 }
 
@@ -215,6 +222,23 @@ export function setProjectDescription(doc, text) {
   const head = doc.preamble.length && /^#\s/.test(doc.preamble[0]) ? [doc.preamble[0]] : [];
   const body = String(text || '').trim();
   doc.preamble = body ? [...head, ...(head.length ? [''] : []), ...safeLines(body)] : head;
+}
+
+/** Front matter "key: value" lines as an object. */
+export function frontMatterFields(doc) {
+  const out = {};
+  for (const l of (doc.frontMatter || '').split('\n')) { const m = l.match(/^([\w-]+):\s*(.*)$/); if (m) out[m[1]] = m[2].trim(); }
+  return out;
+}
+
+/** Set (value) or remove (null) front matter keys. */
+export function setFrontMatterFields(doc, fields) {
+  let lines = (doc.frontMatter || '').split('\n').filter((l) => l.trim());
+  for (const [k, v] of Object.entries(fields)) {
+    lines = lines.filter((l) => !l.startsWith(k + ':'));
+    if (v != null) lines.push(`${k}: ${v}`);
+  }
+  doc.frontMatter = lines.length ? lines.join('\n') : null;
 }
 
 /** A fresh file for a new project. */

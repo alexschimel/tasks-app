@@ -562,3 +562,12 @@ body.format-bad #menuBtn::after { content: ''; position: absolute; top: 6px; rig
 .agent-list li.agent-empty { color: var(--muted); justify-content: center; border: 0; padding: 18px 0; }
 .agent-msg { font-size: 14px; color: var(--p1); background: var(--hover); border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; }
 .agent-msg.ok { color: var(--accent, inherit); }
+
+/* Bin */
+.nav-gap { height: 12px; }
+.bin-item { align-items: center; }
+.bin-item .check { pointer-events: none; opacity: .6; }
+.bin-item .btn { flex: none; padding: 6px 12px; font-size: 13px; }
+.bin-folder { width: 20px; height: 20px; display: grid; place-items: center; color: var(--muted); margin-top: 1px; }
+.bin-item .meta { gap: 4px 10px; }
+.bin-item .meta .proj { margin-left: 0; color: var(--muted); }

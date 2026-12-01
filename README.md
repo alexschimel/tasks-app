@@ -75,6 +75,21 @@ In a project, long-press a task on the phone (or press and drag with a
 mouse) and drag it up or down, or into another section. The order is the
 order of the lines in tasks.md.
 
+## Bin
+
+Deleting never removes anything straight away: it moves it to a `Bin`
+folder at the top of the space (the name `Bin` is reserved).
+
+- `Bin/tasks.md` holds deleted tasks. Each `## Project/Path > Section`
+  heading says where its tasks came from, and each task has
+  `deleted:YYYY-MM-DD`.
+- A deleted project folder moves to `Bin/<Project/Path>/` as it was; its
+  `tasks.md` front matter gets `deleted: YYYY-MM-DD` and `from: <path>`.
+- Deleting a section moves its tasks to the Bin under `Project > Section`.
+- The Bin view (bottom of the sidebar) has Restore on each item, and
+  **Empty Bin** in its ⋯ menu. Each project's ⋯ menu has
+  **Bin completed tasks**.
+
 ## AI agents
 
 Agents that edit the data repo start their commit messages with

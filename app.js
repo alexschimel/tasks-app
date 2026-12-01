@@ -1,4 +1,4 @@
-import { Workspace, INBOX, isNetworkError } from './core/workspace.js';
+import { Workspace, INBOX, BIN, isNetworkError } from './core/workspace.js';
 import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
 import { recentAgentChanges, undoAgentChange, UndoRefused } from './core/undo.js';
@@ -319,7 +319,8 @@ function renderSidebar() {
     + `<div class="nav-head">Projects<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
     + (labels.length ? `<div class="nav-head">Labels</div>` + labels.map((l) =>
-      item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('') : '');
+      item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('') : '')
+    + `<div class="nav-gap"></div>` + item(v.type === 'bin', 'data-view="bin"', I.trash, 'Bin', ws.binItems().length);
 }
 
 function taskRow(task, project, { showProject = false, sectionName = null } = {}) {
@@ -428,6 +429,23 @@ function renderMain() {
     if (!items.length || (v.type === 'today' && !groups.get([...groups.keys()].find((k) => k.startsWith('Today')))?.length && !overdue.length)) {
       html += emptyState(v.type === 'today' ? 'Nothing due today' : 'Nothing scheduled', 'Tasks with a date show up here.');
     }
+  } else if (v.type === 'bin') {
+    title.textContent = 'Bin';
+    document.title = 'Bin · Tasks';
+    const items = ws.binItems();
+    const when = (d) => (d ? new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
+    html += `<ul class="tasks bin-list">${items.map((it) => it.kind === 'task'
+      ? `<li class="task bin-item p${it.task.priority} ${it.task.done ? 'done' : ''}">
+          <span class="check" aria-hidden="true">${I.check}</span>
+          <div class="body"><div class="title">${esc(it.task.title)}</div>
+            <div class="meta"><span class="proj">${esc(projName(it.from))}${it.section ? ' / ' + esc(it.section) : ''}</span><span>${esc(when(it.deleted))}</span></div></div>
+          <button class="btn" data-action="restore" data-bin-task="${esc(it.id)}">Restore</button></li>`
+      : `<li class="task bin-item">
+          <span class="bin-folder">${I.folder}</span>
+          <div class="body"><div class="title">${esc(it.from.split('/').join(' / '))}</div>
+            <div class="meta"><span>Project · ${it.count} task${it.count === 1 ? '' : 's'}</span><span>${esc(when(it.deleted))}</span></div></div>
+          <button class="btn" data-action="restore" data-bin-project="${esc(it.path)}">Restore</button></li>`).join('')}</ul>`;
+    if (!items.length) html += emptyState('The Bin is empty', 'Deleted tasks, sections and projects land here.');
   } else if (v.type === 'label' || v.type === 'asap' || v.type === 'followup' || v.type === 'p1') {
     const spec = v.type === 'p1'
       ? { title: 'Priority 1', match: (t) => t.priority === 1, empty: 'Nothing at priority 1', hint: 'Set priority 1 on a task, or type p1 when adding one.' }
@@ -494,13 +512,29 @@ function taskMenu(anchor, id, project) {
   ]);
 }
 
-async function deleteTask(id, project) {
+/** Deleting moves the task to the Bin, with Undo in the toast. */
+function deleteTask(id, project) {
   const hit = ws.locate(id);
   if (!hit) return;
-  if (!(await confirmAsk({ title: 'Delete task?', text: `<b>${esc(hit.task.title)}</b> will be removed from its file.` }))) return;
   closeDialog();
   if (sheet.id === id) closeSheet();
   write(() => ws.deleteTask(project, id));
+  toast(`Moved "${hit.task.title}" to the Bin`, { label: 'Undo', run: () => write(() => ws.restoreTask(id)) });
+}
+
+function restoreFromBin(el) {
+  if (el.dataset.binTask) {
+    const it = ws.binItems().find((x) => x.id === el.dataset.binTask);
+    write(() => ws.restoreTask(el.dataset.binTask));
+    if (it) toast(`Restored to ${projName(it.from)}${it.section ? ' / ' + it.section : ''}`);
+  } else if (el.dataset.binProject) {
+    write(async () => { const to = await ws.restoreProject(el.dataset.binProject); toast(`Restored ${projName(to)}`); });
+  }
+}
+
+async function emptyBin() {
+  const ok = await confirmAsk({ title: 'Empty the Bin?', text: 'Everything in the Bin will be deleted for good. GitHub history still keeps a copy.', ok: 'Empty Bin' });
+  if (ok) write(() => ws.emptyBin());
 }
 
 function allProjectPaths() {
@@ -1085,6 +1119,13 @@ function viewMenu(anchor) {
       );
     }
   }
+  if (v.type === 'project' && ws.everyTask().some((x) => x.project === v.path && x.task.done)) {
+    items.push({ label: 'Bin completed tasks', icon: I.trash, action: () => write(async () => {
+      const n = await ws.binCompleted(v.path);
+      toast(`Moved ${n} completed task${n === 1 ? '' : 's'} to the Bin`);
+    }) });
+  }
+  if (v.type === 'bin') { items.push({ label: 'Empty Bin', icon: I.trash, danger: true, action: emptyBin }); return showMenu(anchor, items); }
   items.push({ label: state.showDone ? 'Hide completed' : 'Show completed', icon: I.done, action: toggleShowDone });
   if (ws.store.recentCommits) items.push({ label: 'Recent agent changes', icon: I.undo, action: agentChanges });
   showMenu(anchor, items);
@@ -1215,7 +1256,7 @@ async function deleteProject() {
   const subs = allProjectPaths().filter((p) => p.startsWith(path + '/')).length;
   const ok = await confirmAsk({
     title: 'Delete project?',
-    text: `<b>${esc(projName(path))}</b>${subs ? ` and its ${subs} sub-project${subs > 1 ? 's' : ''}` : ''} will be deleted with all tasks. On GitHub you can still recover it from the history.`,
+    text: `<b>${esc(projName(path))}</b>${subs ? ` and its ${subs} sub-project${subs > 1 ? 's' : ''}` : ''} will move to the Bin with all tasks. You can restore it from there.`,
   });
   if (!ok) return;
   await write(() => ws.deleteProject(path));
@@ -1232,7 +1273,7 @@ function sectionMenu(anchor, idx) {
       if (res?.value) write(() => ws.renameSection(path, name, res.value));
     } },
     { label: 'Delete section', icon: I.trash, danger: true, action: async () => {
-      const ok = await confirmAsk({ title: 'Delete section?', text: `The section <b>${esc(name)}</b> will be removed. Its tasks move to the top of the project.`, ok: 'Delete section' });
+      const ok = await confirmAsk({ title: 'Delete section?', text: `The section <b>${esc(name)}</b> and its tasks will move to the Bin.`, ok: 'Delete section' });
       if (ok) write(() => ws.deleteSection(path, name));
     } },
   ]);
@@ -1384,6 +1425,7 @@ $('#content').addEventListener('click', (e) => {
   else if (act === 'add-inline') { state.inlineAdd = actEl.dataset.key; renderMain(); }
   else if (act === 'cancel-add') { state.inlineAdd = null; renderMain(); }
   else if (act === 'add-section') addSection();
+  else if (act === 'restore') restoreFromBin(actEl);
   else if (act === 'edit-project-desc') editProjectDesc();
   else if (act === 'edit-section-desc') editSectionDesc(Number(actEl.closest('[data-section]').dataset.section));
   else if (act === 'section-menu') sectionMenu(actEl, Number(actEl.closest('[data-section]').dataset.section));

@@ -53,6 +53,9 @@ Optional section description.
   day. No tag means no urgency. Older labels `@do_ASAP`,
   `@do_soon`, `@do_sometimes`, `@do_one_day` are read as urgency and
   rewritten as `!u` tags the next time that file is saved.
+- A task has at most one priority, one urgency and one of each label. If a
+  line repeats one (say `!u1 !u1`, or `!p2 !p1`), the highest is kept and
+  the line is written back cleanly the next time that file is saved.
 - `@follow_up` is an ordinary label with its own sidebar shortcut.
 - `created:YYYY-MM-DD` and `modified:YYYY-MM-DD` are added automatically
   when a task is added or changed (completing, editing, moving to another

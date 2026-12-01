@@ -18,9 +18,10 @@ export function parseQuickAdd(input, now = new Date()) {
   let project = null;
   const labels = [];
 
-  text = text.replace(/(\s)!?p([1-4])(?=\s)/i, (_, s, n) => { priority = Number(n); return s; });
-  text = text.replace(/(\s)!?u([1-4])(?=\s)/, (_, s, n) => { urgency = Number(n); return s; });
-  text = text.replace(/(\s)@([^\s@]+)/g, (_, s, n) => { if (!labels.includes(n)) labels.push(n); return s; });
+  // Each shortcut counts once; if typed again, the last one wins.
+  text = text.replace(/(?<=\s)!?p([1-4])(?=\s)/gi, (_, n) => { priority = Number(n); return ''; });
+  text = text.replace(/(?<=\s)!?u([1-4])(?=\s)/g, (_, n) => { urgency = Number(n); return ''; });
+  text = text.replace(/(\s)@([^\s@]+)/g, (_, s, n) => { if (!labels.some((l) => l.toLowerCase() === n.toLowerCase())) labels.push(n); return s; });
   text = text.replace(/(\s)#([^\s#]+)/, (_, s, n) => { project = n.replace(/_/g, ' '); return s; });
 
   const day = (offset) => { const d = new Date(now); d.setDate(d.getDate() + offset); return isoDate(d); };

@@ -63,27 +63,36 @@ export function parseTaskLine(text) {
   let urgency = null;
   let due = null;
   let labels = [];
-  const p = rest.match(PRIORITY_RE);
-  if (p) { priority = Number(p[2]); rest = rest.replace(PRIORITY_RE, '$1'); }
-  const u = rest.match(URGENCY_RE);
-  if (u) { urgency = Number(u[2]); rest = rest.replace(URGENCY_RE, '$1'); }
-  const d = rest.match(DUE_RE);
-  if (d) { due = d[2]; rest = rest.replace(DUE_RE, '$1'); }
-  let created = null, modified = null;
-  const c = rest.match(CREATED_RE);
-  if (c) { created = c[2]; rest = rest.replace(CREATED_RE, '$1'); }
-  const m = rest.match(MODIFIED_RE);
-  if (m) { modified = m[2]; rest = rest.replace(MODIFIED_RE, '$1'); }
-  let deleted = null;
-  const x = rest.match(DELETED_RE);
-  if (x) { deleted = x[2]; rest = rest.replace(DELETED_RE, '$1'); }
-  rest = rest.replace(LABEL_RE, (_, pre, name) => { if (!labels.includes(name)) labels.push(name); return pre; });
+  // A line should hold each token once. If one repeats, keep the highest
+  // priority and urgency and the first date; the extras are dropped, so the
+  // line is written back cleanly on the next save.
+  const all = (re) => {
+    const g = new RegExp(re.source, 'gi');
+    const found = [...rest.matchAll(g)].map((x) => x[2]);
+    rest = rest.replace(g, '$1').replace(g, '$1'); // twice: adjacent tokens share a space
+    return found;
+  };
+  const ps = all(PRIORITY_RE).map(Number);
+  if (ps.length) priority = Math.min(...ps);
+  const us = all(URGENCY_RE).map(Number);
+  if (us.length) urgency = Math.min(...us);
+  due = all(DUE_RE)[0] || null;
+  const created = all(CREATED_RE)[0] || null;
+  const modified = all(MODIFIED_RE)[0] || null;
+  const deleted = all(DELETED_RE)[0] || null;
+  const seen = new Set();
+  rest = rest.replace(LABEL_RE, (_, pre, name) => {
+    if (!seen.has(name.toLowerCase())) { seen.add(name.toLowerCase()); labels.push(name); }
+    return pre;
+  });
+  const levels = [];
   labels = labels.filter((l) => {
     const level = URGENCY_LABELS[labelKey(l)];
     if (!level) return true;
-    if (urgency == null) urgency = level;
+    levels.push(level);
     return false;
   });
+  if (urgency == null && levels.length) urgency = Math.min(...levels);
   const title = rest.replace(/\s+/g, ' ').trim();
   return { title, priority, urgency, labels, due, created, modified, ...(deleted ? { deleted } : {}) };
 }
@@ -174,14 +183,28 @@ export function parseFile(text = '') {
 }
 
 export function formatTaskLine(task) {
-  const parts = [task.title.replace(/\s*\n\s*/g, ' ').trim() || 'Untitled'];
-  if (task.priority && task.priority < 4) parts.push('!p' + task.priority);
-  if (task.urgency) parts.push('!u' + task.urgency);
-  for (const l of task.labels || []) parts.push('@' + l.replace(/[\s@]+/g, '-'));
-  if (task.due) parts.push('due:' + task.due);
-  if (task.created) parts.push('created:' + task.created);
-  if (task.modified) parts.push('modified:' + task.modified);
-  if (task.deleted) parts.push('deleted:' + task.deleted);
+  // Tokens left in the title (typed there, or written by an agent) merge with
+  // the task's fields, so each one is written exactly once.
+  const t = parseTaskLine(String(task.title || '').replace(/\s*\n\s*/g, ' '));
+  const priority = task.priority && task.priority < 4 ? task.priority : t.priority;
+  let urgency = task.urgency || t.urgency;
+  const labels = [];
+  for (const l of [...(task.labels || []), ...t.labels]) {
+    const name = l.replace(/[\s@]+/g, '-');
+    // Older urgency labels (@do_ASAP...) become the urgency token, never both.
+    const level = URGENCY_LABELS[labelKey(name)];
+    if (level) { urgency ||= level; continue; }
+    if (name && !labels.some((x) => x.toLowerCase() === name.toLowerCase())) labels.push(name);
+  }
+  const parts = [t.title || 'Untitled'];
+  if (priority && priority < 4) parts.push('!p' + priority);
+  if (urgency) parts.push('!u' + urgency);
+  for (const l of labels) parts.push('@' + l);
+  const due = task.due || t.due, created = task.created || t.created, modified = task.modified || t.modified, deleted = task.deleted || t.deleted;
+  if (due) parts.push('due:' + due);
+  if (created) parts.push('created:' + created);
+  if (modified) parts.push('modified:' + modified);
+  if (deleted) parts.push('deleted:' + deleted);
   return `- [${task.done ? 'x' : ' '}] ${parts.join(' ')}`;
 }
 

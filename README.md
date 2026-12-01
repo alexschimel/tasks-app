@@ -94,6 +94,12 @@ collapsed project's arrow opens it), or onto Do ASAP, Priority 1, Follow up
 or one of the other filters to set that on the task. Each drop has Undo in its message. The order is the
 order of the lines in tasks.md.
 
+## Sub-projects
+
+A project with sub-projects lists them at the end of its view, after its
+tasks and sections, as links with their open-task count and the same red #
+and Do ASAP marks as the sidebar (counting their own sub-projects too).
+
 ## Project order
 
 Drag a project in the sidebar (long-press on the phone) onto the top or

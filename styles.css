@@ -635,3 +635,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .nav-filters .glyph svg { transition: transform .15s; transform: rotate(-90deg); }
 .nav-filters.open .glyph svg { transform: none; }
 .nav-sub .nav-item { padding-left: 26px; }
+
+/* Sub-project links at the end of a project */
+.sub-links { list-style: none; margin: 4px 0 0; padding: 0; }
+.sub-links .nav-item { border-bottom: 1px solid var(--line); border-radius: 0; min-height: 44px; }
+.sub-links .nav-item:hover { border-radius: 7px; }
+.sub-links .go { display: grid; color: var(--faint); }
+.sub-links .go svg { width: 14px; height: 14px; }

@@ -307,33 +307,15 @@ function renderSidebar() {
   const item = (active, attrs, glyph, name, count) =>
     `<button class="nav-item ${active ? 'active' : ''}" ${attrs}><span class="glyph">${glyph}</span><span class="name">${esc(name)}</span><span class="count">${count || ''}</span></button>`;
 
-  // Highest open priority and any Do ASAP per project, to flag projects that need attention.
-  const flags = new Map();
-  for (const x of all) {
-    const f = flags.get(x.project) || { p: 4, asap: false };
-    f.p = Math.min(f.p, x.task.priority || 4);
-    f.asap ||= x.task.urgency === 1;
-    flags.set(x.project, f);
-  }
-  // An open project shows its own tasks; a collapsed one also shows its sub-projects'.
-  const flagOf = (path, deep) => {
-    const f = { p: 4, asap: false };
-    for (const [k, g] of flags) {
-      if (k !== path && !(deep && k.startsWith(path + '/'))) continue;
-      f.p = Math.min(f.p, g.p);
-      f.asap ||= g.asap;
-    }
-    return f;
-  };
   const tree = (nodes, depth) => nodes.map((n) => {
     const open = !state.collapsed.has(n.path);
     const active = v.type === 'project' && v.path === n.path;
-    const f = flagOf(n.path, !open);
+    const f = projectFlags(n.path, !open);
     const pc = f.p === 1 ? ' p1' : '';
     const twisty = n.children.length
       ? `<span class="twisty${pc} ${open ? 'open' : ''}" data-toggle="${esc(n.path)}">${I.chev}</span>`
       : `<span class="hash${pc}">#</span>`;
-    const asap = `<span class="nav-asap"${f.asap ? ` title="${esc(URGENCY[1])}">${I.urgency}` : '>'}</span>`;
+    const asap = asapSlot(f);
     return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}${asap}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="nav-more" data-project-menu="${esc(n.path)}" role="button" aria-label="Project options">${I.more}</span></button>`
       + (open ? tree(n.children, depth + 1) : '');
   }).join('');
@@ -409,6 +391,29 @@ function chipsFor(parsed) {
   return c.join('');
 }
 
+/** Highest open priority and any open Do ASAP in a project (deep: with its sub-projects). */
+function projectFlags(path, deep) {
+  const f = { p: 4, asap: false };
+  for (const x of ws.everyTask()) {
+    if (x.task.done || (x.project !== path && !(deep && x.project.startsWith(path + '/')))) continue;
+    f.p = Math.min(f.p, x.task.priority || 4);
+    f.asap ||= x.task.urgency === 1;
+  }
+  return f;
+}
+const asapSlot = (f) => `<span class="nav-asap"${f.asap ? ` title="${esc(URGENCY[1])}">${I.urgency}` : '>'}</span>`;
+
+/** Direct sub-projects of a project, as tree nodes. */
+function subProjects(path) {
+  let nodes = ws.tree();
+  for (const name of path.split('/')) {
+    const n = nodes.find((x) => x.name === name);
+    if (!n) return [];
+    nodes = n.children;
+  }
+  return nodes;
+}
+
 function emptyState(big, small) {
   return `<div class="empty">${I.done}<div class="big">${esc(big)}</div><div>${esc(small)}</div></div>`;
 }
@@ -444,8 +449,15 @@ function renderMain() {
       html += '</section>';
     });
     html += `<button class="add-section" data-action="add-section">Add section</button>`;
+    const subs = path === INBOX ? [] : subProjects(path);
+    if (subs.length) {
+      html += `<section class="section subprojects"><div class="section-head"><span class="title">Sub-projects</span></div><ul class="sub-links">${subs.map((n) => {
+        const f = projectFlags(n.path, true);
+        return `<li><button class="nav-item" data-open-project="${esc(n.path)}"><span class="hash${f.p === 1 ? ' p1' : ''}">#</span>${asapSlot(f)}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="go">${I.chev}</span></button></li>`;
+      }).join('')}</ul></section>`;
+    }
     const total = doc.sections.reduce((n, s) => n + s.items.filter((t) => t.kind === 'task').length, 0);
-    if (!total && state.inlineAdd == null) html += emptyState(path === INBOX ? 'Your inbox is empty' : 'Nothing here yet', 'Tap + to add a task.');
+    if (!total && !subs.length && state.inlineAdd == null) html += emptyState(path === INBOX ? 'Your inbox is empty' : 'Nothing here yet', 'Tap + to add a task.');
   } else if (v.type === 'today' || v.type === 'upcoming') {
     const t = today();
     title.textContent = v.type === 'today' ? 'Today' : 'Upcoming';
@@ -1559,6 +1571,8 @@ $('#nav').onclick = (e) => {
 };
 
 $('#content').addEventListener('click', (e) => {
+  const sub = e.target.closest('[data-open-project]');
+  if (sub) return setView({ type: 'project', path: sub.dataset.openProject });
   const actEl = e.target.closest('[data-action]');
   if (!actEl) return;
   const act = actEl.dataset.action;

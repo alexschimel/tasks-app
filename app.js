@@ -344,6 +344,7 @@ function emptyState(big, small) {
 }
 
 function renderMain() {
+  if (drag) { drag.rerender = true; return; }
   const v = state.view;
   const title = $('#viewTitle');
   const content = $('#content');
@@ -1256,6 +1257,114 @@ $('#content').addEventListener('click', (e) => {
 $('#content').addEventListener('input', (e) => { if (e.target.form?.classList.contains('inline-add')) updateInlineChips(e.target.form); });
 $('#content').addEventListener('submit', (e) => { if (e.target.classList.contains('inline-add')) { e.preventDefault(); submitInline(e.target); } });
 $('#content').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.form?.classList.contains('inline-add')) { state.inlineAdd = null; renderMain(); } });
+
+// ---------------------------------------------------------------- drag to reorder
+// In a project, hold a task (long press on touch, or press and move with a
+// mouse) and drag it up or down, also into another section.
+let drag = null;
+const HOLD_MS = 350;
+
+function dragTargets() {
+  return [...$('#content').querySelectorAll('.section[data-section]')];
+}
+
+function startDrag() {
+  const d = drag;
+  d.active = true;
+  const r = d.li.getBoundingClientRect();
+  d.offset = d.y - r.top;
+  const ghost = d.li.cloneNode(true);
+  ghost.classList.add('drag-ghost');
+  ghost.style.width = r.width + 'px';
+  ghost.style.left = r.left + 'px';
+  ghost.style.top = r.top + 'px';
+  document.body.appendChild(ghost);
+  d.ghost = ghost;
+  d.li.classList.add('drag-src');
+  document.body.classList.add('dragging');
+  if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
+  d.timer = setInterval(autoScroll, 16);
+}
+
+function autoScroll() {
+  const c = $('#content');
+  const r = c.getBoundingClientRect();
+  const edge = 60;
+  let v = 0;
+  if (drag.y < r.top + edge) v = -Math.ceil((r.top + edge - drag.y) / 6);
+  else if (drag.y > r.bottom - edge) v = Math.ceil((drag.y - (r.bottom - edge)) / 6);
+  if (v) { c.scrollTop += v; placeDragged(); }
+}
+
+function placeDragged() {
+  const d = drag;
+  d.ghost.style.top = (d.y - d.offset) + 'px';
+  // Find the section under the finger, then the row to drop before.
+  const sections = dragTargets();
+  let sec = sections[0];
+  for (const s of sections) if (s.getBoundingClientRect().top <= d.y) sec = s;
+  const ul = sec.querySelector('ul.tasks');
+  const rows = [...ul.children].filter((x) => x !== d.li);
+  const before = rows.find((x) => { const b = x.getBoundingClientRect(); return d.y < b.top + b.height / 2; });
+  if (before) { if (d.li.nextSibling !== before || d.li.parentNode !== ul) ul.insertBefore(d.li, before); }
+  else if (ul.lastElementChild !== d.li) ul.appendChild(d.li);
+}
+
+function endDrag(commit) {
+  const d = drag;
+  drag = null;
+  clearTimeout(d.hold);
+  document.removeEventListener('pointermove', onDragMove);
+  document.removeEventListener('pointerup', onDragUp);
+  document.removeEventListener('pointercancel', onDragCancel);
+  if (!d.active) return;
+  clearInterval(d.timer);
+  d.ghost.remove();
+  d.li.classList.remove('drag-src');
+  document.body.classList.remove('dragging');
+  // Swallow the click that follows the drop.
+  window.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+  setTimeout(() => window.dispatchEvent(new Event('click')), 0);
+  const moved = d.li.parentNode !== d.fromUl || d.li.nextElementSibling !== d.fromNext;
+  if (commit && moved) {
+    const i = Number(d.li.closest('[data-section]').dataset.section);
+    const section = ws.doc(d.project).sections[i]?.name || null;
+    const next = d.li.nextElementSibling;
+    write(() => ws.placeTask(d.project, d.id, section, next ? next.dataset.id : null));
+  }
+  renderMain();
+}
+
+function onDragMove(e) {
+  const d = drag;
+  if (!d || e.pointerId !== d.pointer) return;
+  if (!d.active) {
+    const far = Math.abs(e.clientY - d.y) > 8 || Math.abs(e.clientX - d.x) > 8;
+    if (!far) return;
+    if (e.pointerType === 'mouse') { d.y = e.clientY; startDrag(); }
+    else return endDrag(false); // a scroll, not a drag
+  }
+  d.y = e.clientY;
+  placeDragged();
+}
+const onDragUp = () => drag && endDrag(true);
+const onDragCancel = () => drag && endDrag(false);
+
+$('#content').addEventListener('pointerdown', (e) => {
+  if (state.view.type !== 'project' || drag || e.button > 0) return;
+  const li = e.target.closest('.task');
+  if (!li || e.target.closest('.check, .row-actions')) return;
+  if (e.pointerType === 'mouse') e.preventDefault(); // no text selection while dragging
+  drag = { li, id: li.dataset.id, project: li.dataset.project, pointer: e.pointerId, x: e.clientX, y: e.clientY,
+    fromUl: li.parentNode, fromNext: li.nextElementSibling, active: false };
+  if (e.pointerType !== 'mouse') drag.hold = setTimeout(() => drag && !drag.active && startDrag(), HOLD_MS);
+  document.addEventListener('pointermove', onDragMove);
+  document.addEventListener('pointerup', onDragUp);
+  document.addEventListener('pointercancel', onDragCancel);
+});
+// While dragging, the finger moves the task instead of scrolling the list.
+document.addEventListener('touchmove', (e) => { if (drag?.active) e.preventDefault(); }, { passive: false });
+$('#content').addEventListener('contextmenu', (e) => { if (state.view.type === 'project' && e.target.closest('.task')) e.preventDefault(); });
 
 $('#fab').onclick = quickAdd;
 $('#menuBtn').onclick = () => document.body.classList.add('drawer');

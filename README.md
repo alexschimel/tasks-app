@@ -57,6 +57,12 @@ Markdown app. If the same file was changed somewhere else since the app
 last loaded it, the app fetches the latest version and reapplies your change
 on top, so nothing is silently overwritten.
 
+## Reordering
+
+In a project, long-press a task on the phone (or press and drag with a
+mouse) and drag it up or down, or into another section. The order is the
+order of the lines in tasks.md.
+
 ## Working offline
 
 Adding, editing, completing, moving and deleting tasks, sections and new

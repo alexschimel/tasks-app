@@ -94,6 +94,17 @@ export function applyOp(doc, op, liveId = null) {
       items.splice(j, 0, hit.task);
       return hit.task;
     }
+    case 'place': {
+      // Put a task just before another one (or at the end of a section).
+      const hit = find();
+      if (!hit) return null;
+      hit.section.items.splice(hit.index, 1);
+      const target = sectionOf(doc, op.section);
+      const anchor = op.before ? findByMatch(doc, op.before) : null;
+      if (anchor && anchor.section === target) target.items.splice(anchor.index, 0, hit.task);
+      else target.items.push(hit.task);
+      return hit.task;
+    }
     case 'addSection': sectionOf(doc, op.name); return null;
     case 'renameSection': {
       const s = sectionOf(doc, op.from, false);
@@ -121,7 +132,7 @@ function describe(ops) {
     case 'update': return `${op.changes.done === true ? 'Complete' : op.changes.done === false && Object.keys(op.changes).length === 1 ? 'Reopen' : 'Edit'} task: ${t}`;
     case 'delete': return `Delete task: ${t}`;
     case 'moveWithin': return `Move task: ${t}`;
-    case 'reorder': return 'Reorder tasks';
+    case 'reorder': case 'place': return `Reorder tasks: ${t}`;
     case 'addSection': return `Add section: ${op.name}`;
     case 'renameSection': return `Rename section: ${op.to}`;
     case 'deleteSection': return `Delete section: ${op.name}`;
@@ -381,6 +392,22 @@ export class Workspace {
   reorderTask(project, id, delta) {
     const hit = this.liveHit(project, id);
     return this.run({ kind: 'reorder', project, match: matchOf(this.doc(project), hit.task, hit.section), delta }, id);
+  }
+
+  /**
+   * Drag and drop: put a task in a section of its project (null = no
+   * section), just before the task beforeId, or at the end if beforeId is null.
+   */
+  placeTask(project, id, section, beforeId = null) {
+    const doc = this.doc(project);
+    const hit = this.liveHit(project, id);
+    const anchor = beforeId ? findTask(doc, beforeId) : null;
+    const op = { kind: 'place', project, match: matchOf(doc, hit.task, hit.section), section: section || null,
+      before: anchor ? matchOf(doc, anchor.task, anchor.section) : null };
+    // The anchor is looked up after the task is taken out, so a same-named
+    // task above it no longer counts.
+    if (anchor && anchor.task.title === hit.task.title && anchor.section === hit.section && hit.index < anchor.index) op.before.nth -= 1;
+    return this.run(op, id);
   }
 
   addSection(project, name) {

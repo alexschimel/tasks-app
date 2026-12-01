@@ -99,3 +99,29 @@ test('urgency token, legacy labels and quick add', () => {
   assert.equal(parseQuickAdd('Buy U2 tickets').urgency, null);
   assert.equal(parseQuickAdd('Buy U2 tickets').title, 'Buy U2 tickets');
 });
+
+test('drag and drop places a task, merging with remote edits', async () => {
+  const files = { 'P/tasks.md': '# P\n\n- [ ] A\n- [ ] B\n- [ ] C\n- [ ] A\n\n## Later\n\n- [ ] D\n' };
+  let n = 0;
+  const store = {
+    async listFiles() { return Object.keys(files).map((path) => ({ path, sha: String(n) })); },
+    async readFile(p) { return files[p]; },
+    async writeFile(p, t) { files[p] = t; return String(++n); },
+  };
+  const ws = new Workspace(store);
+  await ws.sync();
+  const ids = () => ws.doc('P').sections.map((s) => s.items.filter((t) => t.kind === 'task').map((t) => t.title).join(''));
+  const id = (title, nth = 0) => ws.doc('P').sections.flatMap((s) => s.items).filter((t) => t.title === title)[nth].id;
+  await ws.placeTask('P', id('C'), null, id('A'));          // C to the top
+  assert.deepEqual(ids(), ['CABA', 'D']);
+  await ws.placeTask('P', id('A'), null, id('A', 1));       // first A just before the second A
+  assert.deepEqual(ids(), ['CBAA', 'D']);
+  await ws.placeTask('P', id('B'), 'Later', null);          // B to the end of Later
+  assert.deepEqual(ids(), ['CAA', 'DB']);
+  assert.equal(files['P/tasks.md'], '# P\n\n- [ ] C\n- [ ] A\n- [ ] A\n\n## Later\n\n- [ ] D\n- [ ] B\n');
+  // Replay onto a file that changed elsewhere: anchor found by title.
+  const { applyOp } = await import('../core/workspace.js');
+  const doc = parseFile('- [ ] X\n- [ ] C\n- [ ] A\n');
+  applyOp(doc, { kind: 'place', match: { title: 'A', section: null, nth: 0 }, section: null, before: { title: 'X', section: null, nth: 0 } });
+  assert.equal(serializeFile(doc), '- [ ] A\n- [ ] X\n- [ ] C\n');
+});

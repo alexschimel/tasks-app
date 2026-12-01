@@ -523,3 +523,15 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); }
   min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
   background: var(--p2); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
 }
+
+/* Drag to reorder */
+.task { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.task.drag-src { opacity: .35; }
+.drag-ghost {
+  position: fixed; z-index: 50; margin: 0; pointer-events: none; box-sizing: border-box;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.28); padding-left: 10px; padding-right: 10px;
+  transform: scale(1.02); list-style: none;
+}
+.drag-ghost .row-actions { opacity: 0 !important; }
+body.dragging, body.dragging * { cursor: grabbing !important; }

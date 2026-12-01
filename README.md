@@ -95,6 +95,11 @@ bottom edge of another project to put it before or after, or onto its
 middle to put it inside; sub-projects and tasks move along. Inbox and Bin
 stay put. Dragging projects needs a connection.
 
+On a computer, hovering a project in the sidebar shows ⋯ in place of its
+task count. It opens the project's actions (description, sections,
+sub-project, rename, move, bin completed tasks, delete) without leaving the
+view you are in.
+
 The order is kept in `project-order.md` at the top of the space, as a
 nested list of project names (indented = sub-project). Projects not listed
 come after the listed ones, by name. The file is optional.

@@ -111,6 +111,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .nav-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-item .count { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.nav-more { display: none; width: 22px; height: 22px; margin: -4px -4px -4px 0; place-items: center; border-radius: 5px; color: var(--muted); }
+.nav-more svg { width: 16px; height: 16px; }
+.nav-more:hover { background: var(--hover); color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .nav-item[data-project]:is(:hover, .menu-open) .count { display: none; }
+  .nav-item[data-project]:is(:hover, .menu-open) .nav-more { display: grid; }
+  .nav-item.menu-open { background: var(--hover); }
+}
 .nav-item .glyph { color: var(--muted); }
 .nav-item.active .glyph { color: var(--accent); }
 .nav-item .hash { color: var(--faint); width: 20px; text-align: center; font-weight: 600; }

@@ -235,7 +235,7 @@ function showMenu(anchor, items, { align = 'right', large = false } = {}) {
   setTimeout(() => document.addEventListener('pointerdown', outside, { once: true }));
   function outside(e) { if (!m.contains(e.target)) hideMenu(); else document.addEventListener('pointerdown', outside, { once: true }); }
 }
-const hideMenu = () => { $('#menu').hidden = true; };
+const hideMenu = () => { $('#menu').hidden = true; document.querySelectorAll('.nav-item.menu-open').forEach((b) => b.classList.remove('menu-open')); };
 
 const dlg = $('#dialog');
 function openDialog(html) {
@@ -305,7 +305,7 @@ function renderSidebar() {
     const twisty = n.children.length
       ? `<span class="twisty ${open ? 'open' : ''}" data-toggle="${esc(n.path)}">${I.chev}</span>`
       : '<span class="hash">#</span>';
-    return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span></button>`
+    return `<button class="nav-item ${active ? 'active' : ''}" data-project="${esc(n.path)}" title="${esc(n.name)}" style="padding-left:${10 + depth * 16}px">${twisty}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="nav-more" data-project-menu="${esc(n.path)}" role="button" aria-label="Project options">${I.more}</span></button>`
       + (open ? tree(n.children, depth + 1) : '');
   }).join('');
 
@@ -1183,30 +1183,33 @@ async function newProject(parent = null) {
   if (path) setView({ type: 'project', path });
 }
 
-function viewMenu(anchor) {
-  const v = state.view;
-  const items = [];
-  if (v.type === 'project') {
+/** Actions on one project, for its view menu and its sidebar menu. */
+function projectMenuItems(path) {
+  const items = [
+    { label: projectDescription(ws.doc(path)) ? 'Edit description' : 'Add description', icon: I.text, action: () => editProjectDesc(path) },
+    { label: 'Add section', icon: I.plus, action: () => addSection(path) },
+  ];
+  if (path !== INBOX) {
     items.push(
-      { label: projectDescription(ws.doc(v.path)) ? 'Edit description' : 'Add description', icon: I.text, action: editProjectDesc },
-      { label: 'Add section', icon: I.plus, action: addSection },
+      { label: 'Add sub-project', icon: I.folder, action: () => newProject(path) },
+      { label: 'Rename project', icon: I.edit, action: () => renameProject(path) },
+      { label: 'Move project', icon: I.folder, action: () => moveProject(path) },
     );
-    if (v.path !== INBOX) {
-      items.push(
-        { label: 'Add sub-project', icon: I.folder, action: () => newProject(v.path) },
-        { label: 'Rename project', icon: I.edit, action: renameProject },
-        { label: 'Move project', icon: I.folder, action: moveProject },
-        '-',
-        { label: 'Delete project', icon: I.trash, danger: true, action: deleteProject },
-      );
-    }
   }
-  if (v.type === 'project' && ws.everyTask().some((x) => x.project === v.path && x.task.done)) {
+  if (ws.everyTask().some((x) => x.project === path && x.task.done)) {
     items.push({ label: 'Bin completed tasks', icon: I.trash, action: () => write(async () => {
-      const n = await ws.binCompleted(v.path);
+      const n = await ws.binCompleted(path);
       toast(`Moved ${n} completed task${n === 1 ? '' : 's'} to the Bin`);
     }) });
   }
+  if (path !== INBOX) items.push('-', { label: 'Delete project', icon: I.trash, danger: true, action: () => deleteProject(path) });
+  return items;
+}
+
+function viewMenu(anchor) {
+  const v = state.view;
+  const items = [];
+  if (v.type === 'project') items.push(...projectMenuItems(v.path));
   if (v.type === 'bin') { items.push({ label: 'Empty Bin', icon: I.trash, danger: true, action: emptyBin }); return showMenu(anchor, items); }
   items.push({ label: state.showDone ? 'Hide completed' : 'Show completed', icon: I.done, action: toggleShowDone });
   if (ws.store.recentCommits) items.push({ label: 'Recent agent changes', icon: I.undo, action: agentChanges });
@@ -1229,8 +1232,7 @@ function askText({ title, value = '' }) {
   });
 }
 
-async function editProjectDesc() {
-  const path = state.view.path;
+async function editProjectDesc(path = state.view.path) {
   const cur = projectDescription(ws.doc(path));
   const text = await askText({ title: `${projName(path)} description`, value: cur });
   if (text != null && text.trim() !== cur) write(() => ws.setProjectDescription(path, text));
@@ -1299,23 +1301,33 @@ async function agentChanges() {
   load();
 }
 
-async function addSection() {
+async function addSection(path = state.view.path) {
   const res = await ask({ title: 'Add section', label: 'Section name', ok: 'Add' });
-  if (res?.value) write(() => ws.addSection(state.view.path, res.value));
+  if (res?.value) write(() => ws.addSection(path, res.value));
 }
 
-async function renameProject() {
-  const path = state.view.path;
+/** Is the open view this project or one inside it? */
+function isUnder(path) {
+  const p = state.view.type === 'project' ? state.view.path : '';
+  return p === path || p.startsWith(path + '/');
+}
+
+/** Move or rename a project, and keep showing it if it was open. */
+async function relocateProject(from, to) {
+  const open = isUnder(from) ? state.view.path : null;
+  let np;
+  await write(async () => { np = await ws.moveProject(from, to); });
+  if (np && open != null) setView({ type: 'project', path: np + open.slice(from.length) });
+}
+
+async function renameProject(path = state.view.path) {
   const res = await ask({ title: 'Rename project', label: 'Name', value: projName(path) });
   if (!res?.value) return;
   const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) + '/' : '';
-  let np;
-  await write(async () => { np = await ws.moveProject(path, parent + res.value); });
-  if (np) setView({ type: 'project', path: np });
+  await relocateProject(path, parent + res.value);
 }
 
-async function moveProject() {
-  const path = state.view.path;
+async function moveProject(path = state.view.path) {
   const options = ['', ...allProjectPaths().filter((p) => p !== INBOX && p !== path && !p.startsWith(path + '/'))];
   const cur = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
   openDialog(`<form class="dlg"><div class="dlg-head"><h2>Move "${esc(projName(path))}"</h2></div>
@@ -1327,22 +1339,20 @@ async function moveProject() {
     e.preventDefault();
     const par = f.parent.value;
     closeDialog();
-    let np;
-    await write(async () => { np = await ws.moveProject(path, (par ? par + '/' : '') + projName(path)); });
-    if (np) setView({ type: 'project', path: np });
+    await relocateProject(path, (par ? par + '/' : '') + projName(path));
   };
 }
 
-async function deleteProject() {
-  const path = state.view.path;
+async function deleteProject(path = state.view.path) {
   const subs = allProjectPaths().filter((p) => p.startsWith(path + '/')).length;
   const ok = await confirmAsk({
     title: 'Delete project?',
     text: `<b>${esc(projName(path))}</b>${subs ? ` and its ${subs} sub-project${subs > 1 ? 's' : ''}` : ''} will move to the Bin with all tasks. You can restore it from there.`,
   });
   if (!ok) return;
+  const viewing = isUnder(path);
   await write(() => ws.deleteProject(path));
-  setView({ type: 'project', path: INBOX });
+  if (viewing) setView({ type: 'project', path: INBOX });
 }
 
 function sectionMenu(anchor, idx) {
@@ -1486,6 +1496,12 @@ $('#nav').onclick = (e) => {
     state.collapsed.has(p) ? state.collapsed.delete(p) : state.collapsed.add(p);
     LS.set('todo.collapsed', JSON.stringify([...state.collapsed]));
     renderSidebar();
+    return;
+  }
+  const more = e.target.closest('[data-project-menu]');
+  if (more) {
+    showMenu(more, projectMenuItems(more.dataset.projectMenu));
+    more.closest('.nav-item').classList.add('menu-open');
     return;
   }
   if (e.target.closest('[data-action="new-project"]')) return newProject();
@@ -1746,7 +1762,7 @@ const parentPath = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
 $('#nav').addEventListener('pointerdown', (e) => {
   if (pdrag || drag || e.button > 0) return;
   const item = e.target.closest('.nav-item[data-project]');
-  if (!item || item.dataset.project === INBOX || e.target.closest('.twisty')) return;
+  if (!item || item.dataset.project === INBOX || e.target.closest('.twisty, .nav-more')) return;
   if (e.pointerType === 'mouse') e.preventDefault();
   pdrag = { item, path: item.dataset.project, pointer: e.pointerId, x: e.clientX, y: e.clientY, active: false };
   if (e.pointerType !== 'mouse') pdrag.hold = setTimeout(() => pdrag && !pdrag.active && startProjectDrag(), HOLD_MS);

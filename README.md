@@ -107,6 +107,9 @@ sometimes, then P1). Counts include deeper sub-projects and sub-tasks;
 remaining ties go by name. The result is saved in `project-order.md`, and
 the message has Undo.
 
+**Sort projects…**, from the ⋯ next to the Projects heading, does the same
+for the top-level projects. Inbox and Bin stay where they are.
+
 ## Project order
 
 Drag a project in the sidebar (long-press on the phone) onto the top or

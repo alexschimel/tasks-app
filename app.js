@@ -339,7 +339,7 @@ function renderSidebar() {
     + item(v.type === 'followup', 'data-view="followup"', `<span class="uic follow">${I.tag}</span>`, 'Follow up', all.filter((x) => x.task.labels.some(isFollowUp)).length)
     + `<button class="nav-item nav-filters ${othersOpen ? 'open' : ''}" data-filters-toggle><span class="glyph">${I.down}</span><span class="name">Other filters</span></button>`
     + (othersOpen ? `<div class="nav-sub">${OTHER_FILTERS.map(filterItem).join('')}</div>` : '')
-    + `<div class="nav-head">Projects<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></div>`
+    + `<div class="nav-head">Projects<span class="nav-head-actions">${ws.tree().length > 1 ? `<button class="nav-head-more" data-action="projects-menu" aria-label="Projects options" title="Projects options">${I.more}</button>` : ''}<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></span></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
     + (labels.length ? `<div class="nav-head">Labels</div>` + labels.map((l) =>
       item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('') : '')
@@ -1404,7 +1404,7 @@ const SORT_MODES = [['alpha', 'Alphabetically'], ['importance', 'By importance']
 
 /** Sort a project's sub-projects once, by name, importance or urgency. */
 function sortSubProjects(path) {
-  openDialog(`<div class="dlg"><div class="dlg-head"><h2>Sort sub-projects</h2></div>
+  openDialog(`<div class="dlg"><div class="dlg-head"><h2>Sort ${path ? 'sub-projects' : 'projects'}</h2></div>
     <div class="dlg-body sort-choices">${SORT_MODES.map(([k, label]) => `<button class="sort-choice" data-sort="${k}">${esc(label)}</button>`).join('')}</div>
     <div class="dlg-foot"><button class="btn" data-x>Cancel</button></div></div>`);
   dlg.querySelector('[data-x]').onclick = closeDialog;
@@ -1417,7 +1417,7 @@ function sortSubProjects(path) {
     if (after.join('/') === before.join('/')) return toast('Already in that order');
     let ok = false;
     write(async () => { await ws.setChildOrder(path, after, label); ok = true; }).then(() => {
-      if (ok) toast(`Sub-projects sorted ${label}`, { label: 'Undo', run: () => write(() => ws.setChildOrder(path, before, 'undo')) });
+      if (ok) toast(`${path ? 'Sub-projects' : 'Projects'} sorted ${label}`, { label: 'Undo', run: () => write(() => ws.setChildOrder(path, before, 'undo')) });
     });
   }; });
 }
@@ -1590,6 +1590,8 @@ $('#nav').onclick = (e) => {
     return;
   }
   if (e.target.closest('[data-action="new-project"]')) return newProject();
+  const pm = e.target.closest('[data-action="projects-menu"]');
+  if (pm) return showMenu(pm, [{ label: 'Sort projects…', icon: I.sort, action: () => sortSubProjects('') }]);
   const b = e.target.closest('.nav-item');
   if (!b) return;
   if (b.dataset.project) setView({ type: 'project', path: b.dataset.project });

@@ -6,7 +6,10 @@ no subscription.
 
 - Nested projects, sections, P1–P4 priorities (colour the checkbox), labels,
   dates, and a Markdown description per task.
-- Inbox, Today, Upcoming, Do ASAP and Follow up views, plus one view per label.
+- Inbox, Today, Upcoming, All tasks, Do ASAP, Priority 1 and Follow up views,
+  plus one view per label. **Other filters** (click to open) holds Priority 2-4,
+  Do soon, Do sometimes and Do one day. A task added from a filter view gets
+  that filter.
 - Separate **spaces** (e.g. Home and Work), each pointing at its own repository
   or folder. Switch at the top of the sidebar.
 - Quick add understands `p1`–`p4`, `u1`–`u4`, `@label`, `#Project`, `today`,
@@ -84,8 +87,8 @@ subtasks move with it.
 
 On a computer you can also drag a task (from any list) onto the sidebar:
 onto a project to move it there (to the top, with its subtasks; hovering a
-collapsed project's arrow opens it), or onto Do ASAP, Priority 1 or Follow
-up to set that on the task. Each drop has Undo in its message. The order is the
+collapsed project's arrow opens it), or onto Do ASAP, Priority 1, Follow up
+or one of the other filters to set that on the task. Each drop has Undo in its message. The order is the
 order of the lines in tasks.md.
 
 ## Project order

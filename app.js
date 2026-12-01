@@ -37,6 +37,7 @@ const I = {
   text: svg('<path d="M4 6h16M4 10h16M4 14h16M4 18h10"/>'),
   subtask: svg('<path d="M6 4v10a3 3 0 0 0 3 3h9M15 14l3 3-3 3"/>'),
   moveTo: svg('<path d="M4 6h10M4 12h7M4 18h7M15 13l4 4-4 4M19 17h-6"/>'),
+  all: svg('<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
@@ -61,6 +62,12 @@ function dueLabel(iso) {
 const projName = (p) => (p === INBOX ? 'Inbox' : p.split('/').pop());
 // "Follow up" is a label; any spelling (follow_up, Follow-up, followup) counts.
 const isFollowUp = (l) => l.toLowerCase().replace(/[-_\s]/g, '') === 'followup';
+// Filter views: p1..p4 by priority, asap and u2..u4 by urgency.
+const viewPriority = (type) => Number(/^p([1-4])$/.exec(type)?.[1]) || null;
+const viewUrgency = (type) => (type === 'asap' ? 1 : Number(/^u([2-4])$/.exec(type)?.[1]) || null);
+const OTHER_FILTERS = ['p2', 'p3', 'p4', 'u2', 'u3', 'u4'];
+const filterName = (type) => (viewPriority(type) ? `Priority ${viewPriority(type)}` : URGENCY[viewUrgency(type)]);
+const filterIcon = (type) => (viewPriority(type) ? `<span class="uic" style="color:var(--p${viewPriority(type)})">${I.flagFill}</span>` : urgencyIcon(viewUrgency(type)));
 const followUpLabel = () => ws.labels().find(isFollowUp) || 'follow_up';
 const urgencyIcon = (u) => `<span class="uic u${u || 0}">${I.urgency}</span>`;
 
@@ -101,6 +108,7 @@ function wsFor(space) {
 const state = {
   spaceId: LS.get('todo.space') || spaces[0].id,
   view: LS.json('todo.view', { type: 'project', path: INBOX }),
+  otherFilters: LS.get('todo.otherFilters') === '1',
   showDone: false,
   collapsed: new Set(LS.json('todo.collapsed', [])),
   inlineAdd: null,   // key of the section showing an inline add form
@@ -330,15 +338,23 @@ function renderSidebar() {
       + (open ? tree(n.children, depth + 1) : '');
   }).join('');
 
+  const filterItem = (type) => {
+    const p = viewPriority(type), u = viewUrgency(type);
+    return item(v.type === type, `data-view="${type}"`, filterIcon(type), filterName(type), all.filter((x) => (p ? x.task.priority === p : x.task.urgency === u)).length);
+  };
+  const othersOpen = state.otherFilters;
   const labels = ws.labels();
   $('#nav').innerHTML =
     item(v.type === 'search', 'data-view="search"', I.search, 'Search', '')
     + item(v.type === 'project' && v.path === INBOX, `data-project="${INBOX}"`, I.inbox, 'Inbox', countOpen(INBOX))
     + item(v.type === 'today', 'data-view="today"', I.today, 'Today', todayCount)
     + item(v.type === 'upcoming', 'data-view="upcoming"', I.upcoming, 'Upcoming', '')
-    + item(v.type === 'asap', 'data-view="asap"', urgencyIcon(1), URGENCY[1], all.filter((x) => x.task.urgency === 1).length)
-    + item(v.type === 'p1', 'data-view="p1"', `<span class="uic" style="color:var(--p1)">${I.flagFill}</span>`, 'Priority 1', all.filter((x) => x.task.priority === 1).length)
+    + item(v.type === 'all', 'data-view="all"', I.all, 'All tasks', all.length)
+    + filterItem('asap')
+    + filterItem('p1')
     + item(v.type === 'followup', 'data-view="followup"', `<span class="uic follow">${I.tag}</span>`, 'Follow up', all.filter((x) => x.task.labels.some(isFollowUp)).length)
+    + `<button class="nav-item nav-filters ${othersOpen ? 'open' : ''}" data-filters-toggle><span class="glyph">${I.down}</span><span class="name">Other filters</span></button>`
+    + (othersOpen ? `<div class="nav-sub">${OTHER_FILTERS.map(filterItem).join('')}</div>` : '')
     + `<div class="nav-head">Projects<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
     + (labels.length ? `<div class="nav-head">Labels</div>` + labels.map((l) =>
@@ -482,11 +498,14 @@ function renderMain() {
             <div class="meta"><span>Project · ${it.count} task${it.count === 1 ? '' : 's'}</span><span>${esc(when(it.deleted))}</span></div></div>
           <button class="btn" data-action="restore" data-bin-project="${esc(it.path)}">Restore</button></li>`).join('')}</ul>`;
     if (!items.length) html += emptyState('The Bin is empty', 'Deleted tasks, sections and projects land here.');
-  } else if (v.type === 'label' || v.type === 'asap' || v.type === 'followup' || v.type === 'p1') {
-    const spec = v.type === 'p1'
-      ? { title: 'Priority 1', match: (t) => t.priority === 1, empty: 'Nothing at priority 1', hint: 'Set priority 1 on a task, or type p1 when adding one.' }
-      : v.type === 'asap'
-      ? { title: URGENCY[1], match: (t) => t.urgency === 1, empty: 'Nothing marked Do ASAP', hint: 'Set urgency on a task, or type u1 when adding one.' }
+  } else if (v.type === 'label' || v.type === 'followup' || v.type === 'all' || viewPriority(v.type) || viewUrgency(v.type)) {
+    const p = viewPriority(v.type), u = viewUrgency(v.type);
+    const spec = p
+      ? { title: filterName(v.type), match: (t) => t.priority === p, empty: `Nothing at priority ${p}`, hint: '' }
+      : u
+      ? { title: filterName(v.type), match: (t) => t.urgency === u, empty: `Nothing marked ${URGENCY[u]}`, hint: '' }
+      : v.type === 'all'
+      ? { title: 'All tasks', match: () => true, empty: 'No tasks yet', hint: '' }
       : v.type === 'followup'
         ? { title: 'Follow up', match: (t) => t.labels.some(isFollowUp), empty: 'Nothing to follow up', hint: 'Add the follow_up label to a task to see it here.' }
         : { title: '@' + v.name, match: (t) => t.labels.includes(v.name), empty: 'No tasks with this label', hint: '' };
@@ -1071,8 +1090,8 @@ function quickAdd() {
   const base = {
     project: v.type === 'project' ? v.path : INBOX,
     section: null,
-    priority: v.type === 'p1' ? 1 : 4,
-    urgency: v.type === 'asap' ? 1 : null,
+    priority: viewPriority(v.type) || 4,
+    urgency: viewUrgency(v.type),
     due: v.type === 'today' ? t : null,
     labels: v.type === 'label' ? [v.name] : v.type === 'followup' ? [followUpLabel()] : [],
   };
@@ -1519,6 +1538,12 @@ $('#nav').onclick = (e) => {
     renderSidebar();
     return;
   }
+  if (e.target.closest('[data-filters-toggle]')) {
+    state.otherFilters = !state.otherFilters;
+    LS.set('todo.otherFilters', state.otherFilters ? '1' : '0');
+    renderSidebar();
+    return;
+  }
   const more = e.target.closest('[data-project-menu]');
   if (more) {
     showMenu(more, projectMenuItems(more.dataset.projectMenu));
@@ -1691,11 +1716,12 @@ function onDragMove(e) {
 
 // Desktop: drop a task on a project in the sidebar to move it there (to the
 // top), or on Do ASAP / Priority 1 / Follow up to set that on it.
-const NAV_DROPS = { asap: 'Do ASAP', p1: 'Priority 1', followup: 'Follow up' };
+const NAV_DROPS = { followup: 'Follow up' };
+const isNavDrop = (view) => !!(view && (NAV_DROPS[view] || viewPriority(view) || viewUrgency(view)));
 function overNav(d) {
   const el = document.elementFromPoint(d.x, d.y);
   const item = el?.closest('#nav .nav-item');
-  const key = item && (item.dataset.project != null ? 'p:' + item.dataset.project : NAV_DROPS[item.dataset.view] ? 'v:' + item.dataset.view : null);
+  const key = item && (item.dataset.project != null ? 'p:' + item.dataset.project : isNavDrop(item.dataset.view) ? 'v:' + item.dataset.view : null);
   if (key !== d.nav) {
     $('#nav').querySelectorAll('.drop-target').forEach((x) => x.classList.remove('drop-target'));
     clearTimeout(d.openTimer);
@@ -1735,14 +1761,15 @@ function dropOnNav(d) {
     return;
   }
   const undo = (changes) => ({ label: 'Undo', run: () => write(() => ws.updateTask(project, task.id, changes)) });
-  if (value === 'asap' && task.urgency !== 1) {
+  const p = viewPriority(value), u = viewUrgency(value);
+  if (u && task.urgency !== u) {
     const was = task.urgency || null;
-    write(() => ws.updateTask(project, task.id, { urgency: 1 }));
-    toast(`Set to ${URGENCY[1]}`, undo({ urgency: was }));
-  } else if (value === 'p1' && task.priority !== 1) {
+    write(() => ws.updateTask(project, task.id, { urgency: u }));
+    toast(`Set to ${URGENCY[u]}`, undo({ urgency: was }));
+  } else if (p && task.priority !== p) {
     const was = task.priority;
-    write(() => ws.updateTask(project, task.id, { priority: 1 }));
-    toast('Set to Priority 1', undo({ priority: was }));
+    write(() => ws.updateTask(project, task.id, { priority: p }));
+    toast(`Set to Priority ${p}`, undo({ priority: was }));
   } else if (value === 'followup' && !task.labels.some(isFollowUp)) {
     const was = [...task.labels];
     write(() => ws.updateTask(project, task.id, { labels: [...task.labels, followUpLabel()] }));

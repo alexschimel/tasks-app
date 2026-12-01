@@ -629,3 +629,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .nav-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .nav-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .nav-ghost { position: fixed; z-index: 60; pointer-events: none; background: var(--panel); border-radius: 8px; box-shadow: var(--shadow, 0 8px 24px rgba(0,0,0,.25)); max-width: 260px; opacity: .95; }
+
+/* Other filters (collapsible) */
+.nav-filters { color: var(--muted); }
+.nav-filters .glyph svg { transition: transform .15s; transform: rotate(-90deg); }
+.nav-filters.open .glyph svg { transform: none; }
+.nav-sub .nav-item { padding-left: 26px; }

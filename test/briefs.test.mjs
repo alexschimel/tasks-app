@@ -71,3 +71,13 @@ test('workspace lists briefs, hides the folder, archives', async () => {
   assert.deepEqual(ws.briefs.map((b) => [b.stamp, b.archived]), [['2026-12-02T08:00:00', true], ['2026-12-01T08:00:00', false]]);
   await assert.rejects(ws.addProject('Briefs'), /briefs go/);
 });
+
+test('forgiving project mentions', () => {
+  const html = renderBrief('A (project: DS Tasks), B (Project – DS Tasks), C (Project “DS Tasks”).', link);
+  assert.equal((html.match(/data-go-project="DS Tasks"/g) || []).length, 3);
+});
+
+test('a bare project name in brackets links', () => {
+  const html = renderBrief('1. **Do the thing** (DS Tasks). Then (not a project).', link);
+  assert.match(html, /<strong>Do the thing<\/strong> \(<a class="blink " data-go-project="DS Tasks">DS Tasks<\/a>\)\. Then \(not a project\)/);
+});

@@ -144,9 +144,15 @@ function inline(text, link) {
   });
   s = s.replace(/\[([^\]]+)\]\(((?:https?:|mailto:)[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener">${label}</a>`));
   // "(Project Name)" names a project.
-  s = s.replace(/\(Project ([^()]+?)\)/g, (all, name) => {
+  // Also "(project: Name)", "(Project – Name)", and quoted names.
+  s = s.replace(/\((Project\s*[:\-–—]?\s*)(&quot;|“|‘|&#39;)?([^()]+?)(&quot;|”|’|&#39;)?\)/gi, (all, pre, q1, name, q2) => {
     const r = link.project?.(unesc(name));
-    return r ? `(Project ${hold(`<a class="blink ${r.class || ''}" ${r.attrs}>${name}</a>`)})` : all;
+    return r ? `(${pre}${q1 || ''}${hold(`<a class="blink ${r.class || ''}" ${r.attrs}>${name}</a>`)}${q2 || ''})` : all;
+  });
+  // A bare "(Name)" that is exactly a project's name or path.
+  s = s.replace(/\(([^()\u0000]+?)\)/g, (all, name) => {
+    const r = link.project?.(unesc(name));
+    return r ? `(${hold(`<a class="blink ${r.class || ''}" ${r.attrs}>${name}</a>`)})` : all;
   });
   // Open task titles mentioned word for word.
   for (const t of link.tasks || []) {

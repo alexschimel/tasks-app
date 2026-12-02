@@ -323,7 +323,8 @@ function briefItem() {
 /** How brief links find tasks, sections and projects in this space. */
 function briefLinks() {
   const paths = allProjectPaths();
-  const lower = (x) => x.toLowerCase().trim();
+  // Forgiving match: case, spacing, curly quotes and dashes don't matter.
+  const lower = (x) => x.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
   const findProject = (name) => {
     const n = lower(name);
     return paths.find((p) => lower(p) === n) || paths.filter((p) => lower(p.split('/').pop()) === n)[0] || null;

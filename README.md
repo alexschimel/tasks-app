@@ -158,8 +158,8 @@ Archive moves a brief to `Briefs/Archived/` (separate from the task Bin).
 The text is free. The app adds links:
 - `[[Project]]`, `[[Project/Sub-project]]`, `[[Project/Section]]` and
   `[[task title]]` open what they name; `[[target|label]]` shows the label.
-- `(Project Name)` links the project name, and an open task's title written
-  word for word links to that task.
+- `(Project Name)` or just `(Name)` links a project with that name, and an
+  open task's title written word for word links to that task.
 - P1/Priority 1/Urgent, P2, P3, Do ASAP, Do soon, Do sometimes, Do one day
   and follow up link to their filters, in their colours.
 

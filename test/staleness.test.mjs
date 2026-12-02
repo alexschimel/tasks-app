@@ -34,12 +34,12 @@ test('track, review and list stale projects', async () => {
   await ws.sync();
   await ws.trackStaleness('Work', true, '2026-12-02');
   await ws.trackStaleness('Home', true, '2026-12-02');
-  assert.match(files['Work/tasks.md'], /^---\ntrack_staleness: yes\ncreated: 2026-11-15\nreviewed: 2026-11-15\n---\n\n# Work\n/);
+  assert.match(files['Work/tasks.md'], /^---\ntrack_staleness: yes\nreviewed: 2026-11-15\n---\n\n# Work\n/);
   assert.deepEqual(ws.staleProjects('2026-12-02').map((p) => [p.path, p.overdue]), [['Work', 10]]);
   await ws.markReviewed('Work', '2026-12-02');
   assert.deepEqual(ws.staleProjects('2026-12-02'), []);
   await ws.trackStaleness('Work', false, '2026-12-02');
-  assert.match(files['Work/tasks.md'], /^---\ncreated: 2026-11-15\nreviewed: 2026-12-02\n---\n/);
+  assert.match(files['Work/tasks.md'], /^---\nreviewed: 2026-12-02\n---\n/);
   assert.equal(ws.staleness('Work', '2026-12-02'), null);
   await ws.saveSettings({ stale_after_days: 10 });
   assert.match(files['settings.md'], /- stale_after_days: 10\n/);

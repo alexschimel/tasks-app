@@ -740,19 +740,17 @@ export class Workspace {
   }
 
   /**
-   * Start (or stop) tracking staleness. On first start, created and reviewed
-   * are set to the date of the project's first commit (today if unknown).
+   * Start (or stop) tracking staleness. On first start, reviewed is set to
+   * the date of the project's first commit (today if unknown).
    */
   async trackStaleness(project, on, today) {
     if (!on) return this.run({ kind: 'projectMeta', project, fields: { track_staleness: null } });
     const f = frontMatterFields(this.doc(project));
     const fields = { track_staleness: 'yes' };
-    if (!f.created || !f.reviewed) {
+    if (!f.reviewed) {
       let first = null;
       try { first = this.store.firstCommitDate ? await this.store.firstCommitDate(fileOf(project)) : null; } catch { /* offline */ }
-      const d = (first || today).slice(0, 10);
-      if (!f.created) fields.created = d;
-      if (!f.reviewed) fields.reviewed = d;
+      fields.reviewed = (first || today).slice(0, 10);
     }
     return this.run({ kind: 'projectMeta', project, fields });
   }

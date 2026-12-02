@@ -165,19 +165,18 @@ The text is free. The app adds links:
 
 ## Project staleness
 
-Turn on **Track staleness** at the bottom of a project to be reminded to
-review it. The project then shows when it was created, when it was last
-reviewed and when it goes stale (red once that date has come). **Mark
-project as reviewed** sets the review date to today. Sub-projects are
-tracked separately. When first turned on, created and last reviewed are set
-to the date of the project's first commit.
+The clock next to Show completed (in a project) tracks whether the project
+needs a review: grey when off, green when tracking, red with a count of days
+once the project is stale. Click it, or use the project's ⋯ menu, to turn
+**Track project staleness** on or off and to **Mark project as reviewed**.
+Sub-projects are tracked separately. When first turned on, the review date
+is set to the date of the project's first commit.
 
-The dates live in the front matter of the project's `tasks.md`:
+The project's `tasks.md` front matter holds it:
 
 ```
 ---
 track_staleness: yes
-created: 2026-11-30
 reviewed: 2026-12-02
 ---
 ```
@@ -194,7 +193,8 @@ per space in Settings (or from the Stale projects ⋯ menu); they are saved in
 ```
 
 **Stale projects** in the sidebar lists the projects past their date, most
-overdue first. It only shows when at least one project is stale.
+overdue first, with the number of days. It only shows when at least one
+project is stale.
 
 ## Search
 

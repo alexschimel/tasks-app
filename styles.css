@@ -696,22 +696,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 @keyframes task-flash { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }
 
 /* Project staleness */
-.staleness { margin: 28px 0 8px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 10px; justify-items: start; }
-.switch-row { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--muted); }
-.switch-row input { position: absolute; opacity: 0; pointer-events: none; }
-.switch { width: 34px; height: 20px; border-radius: 10px; background: var(--line); position: relative; transition: background .15s; flex: none; }
-.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
-.switch-row input:checked + .switch { background: var(--accent); }
-.switch-row input:checked + .switch::after { transform: translateX(14px); }
-.switch-row input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset: 2px; }
-.stale-dates { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); }
-.stale-red { color: var(--p1); font-weight: 600; }
-.staleness .btn { display: inline-flex; align-items: center; gap: 6px; }
-.staleness .btn svg { width: 16px; height: 16px; }
 .stale-glyph { color: var(--p1); }
-.stale-links .name-col { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.stale-links .name-col .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stale-links .crumb { color: var(--muted); font-weight: 400; }
-.stale-links .nav-item { min-height: 58px; padding-top: 8px; padding-bottom: 8px; }
 .stale-fields { display: grid; gap: 12px; }
 .stale-fields input { max-width: 120px; }
+.stale-btn { position: relative; color: var(--faint); }
+.stale-btn.tracking { color: var(--accent); }
+.stale-btn.stale { color: var(--p1); }
+.stale-n { position: absolute; top: 1px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--p1); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.stale-ok { color: var(--accent); }
+.stale-days { display: inline-flex; align-items: center; gap: 3px; color: var(--p1); font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.stale-days svg { width: 16px; height: 16px; }
+.stale-btn[hidden] { display: none; }

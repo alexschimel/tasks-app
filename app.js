@@ -43,7 +43,7 @@ const I = {
   sort: svg('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 12h6M13 18h4"/>'),
   robot: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="4" r="1"/><circle cx="9.2" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M10 16.3h4M2.5 12.5v2.5M21.5 12.5v2.5"/>'),
   archive: svg('<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5V19h14V8.5M10 12.5h4"/>'),
-  hourglass: svg('<path d="M7 3.5h10M7 20.5h10M8 3.5c0 4.5 8 4.5 8 8.5s-8 4-8 8.5M16 3.5c0 4.5-8 4.5-8 8.5s8 4 8 8.5"/>'),
+  clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
@@ -532,20 +532,11 @@ function subProjects(path) {
 }
 
 // ---------------------------------------------------------------- staleness
-const shortDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-const overdueText = (n) => (n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'} ago`);
-/** "Reviewed … · Stale since …" pieces, shared by the project view and the Stale projects list. */
-function staleDates(st, { created = true } = {}) {
-  return [
-    created && st.created ? `<span>Created ${esc(shortDate(st.created))}</span>` : '',
-    st.reviewed ? `<span>Last reviewed ${esc(shortDate(st.reviewed))}</span>` : '',
-    `<span class="${st.stale ? 'stale-red' : ''}">${st.stale ? 'Stale since' : 'Stale on'} ${esc(shortDate(st.staleOn))}${st.stale ? ` (${overdueText(st.overdue)})` : ''}</span>`,
-  ].filter(Boolean).join('');
-}
+const staleLabel = (n) => (n === 0 ? 'Stale since today' : `Stale for ${n} day${n === 1 ? '' : 's'}`);
 function staleItem() {
   const n = ws.staleProjects(today()).length;
   if (!n && state.view.type !== 'stale') return '';
-  return `<button class="nav-item ${state.view.type === 'stale' ? 'active' : ''}" data-view="stale"><span class="glyph stale-glyph">${I.hourglass}</span><span class="name">Stale projects</span><span class="count">${n || ''}</span></button>`;
+  return `<button class="nav-item ${state.view.type === 'stale' ? 'active' : ''}" data-view="stale"><span class="glyph stale-glyph">${I.clock}</span><span class="name">Stale projects</span><span class="count">${n || ''}</span></button>`;
 }
 
 function drawStaleView(title) {
@@ -556,7 +547,7 @@ function drawStaleView(title) {
   return `<ul class="sub-links stale-links">${list.map((st) => {
     const f = projectFlags(st.path, false);
     const parent = st.path.includes('/') ? st.path.slice(0, st.path.lastIndexOf('/')).split('/').join(' / ') + ' / ' : '';
-    return `<li><button class="nav-item" data-open-project="${esc(st.path)}"><span class="hash${f.p === 1 ? ' p1' : ''}">#</span>${asapSlot(f)}<span class="name-col"><span class="name"><span class="crumb">${esc(parent)}</span>${esc(projName(st.path))}</span><span class="stale-dates">${staleDates(st, { created: false })}</span></span><span class="count">${countOpen(st.path) || ''}</span><span class="go">${I.chev}</span></button></li>`;
+    return `<li><button class="nav-item" data-open-project="${esc(st.path)}" title="${esc(staleLabel(st.overdue))}"><span class="hash${f.p === 1 ? ' p1' : ''}">#</span>${asapSlot(f)}<span class="name"><span class="crumb">${esc(parent)}</span>${esc(projName(st.path))}</span><span class="stale-days">${I.clock}${st.overdue > 0 ? st.overdue : ''}</span><span class="go">${I.chev}</span></button></li>`;
   }).join('')}</ul>`;
 }
 
@@ -586,13 +577,33 @@ function staleSettings() {
   };
 }
 
-function stalenessBlock(path) {
-  if (isBin(path)) return '';
-  const st = ws.staleness(path, today());
-  return `<section class="staleness ${st ? 'on' : ''}">
-    <label class="switch-row"><input type="checkbox" data-stale-track ${st ? 'checked' : ''}><span class="switch"></span><span>Track staleness</span></label>
-    ${st ? `<div class="stale-dates">${staleDates(st)}</div><button class="btn" data-stale-review>${I.check}Mark project as reviewed</button>` : ''}
-  </section>`;
+/** The clock next to Show completed: grey off, green tracking, red with days when stale. */
+function drawStaleBtn() {
+  const b = $('#staleBtn');
+  const v = state.view;
+  const show = v.type === 'project' && !isBin(v.path);
+  b.hidden = !show;
+  if (!show) return;
+  const st = ws.staleness(v.path, today());
+  b.className = `icon stale-btn ${!st ? '' : st.stale ? 'stale' : 'tracking'}`;
+  b.innerHTML = I.clock + (st?.stale && st.overdue > 0 ? `<span class="stale-n">${st.overdue}</span>` : '');
+  const label = !st ? 'Track project staleness' : st.stale ? staleLabel(st.overdue) : 'Tracking staleness';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+}
+
+function staleBtnClick() {
+  const p = state.view.path;
+  if (!ws.staleness(p, today())) return write(() => ws.trackStaleness(p, true, today())).then(() => toast('Tracking staleness'));
+  showMenu($('#staleBtn'), staleItems(p));
+}
+
+/** Track on/off, and Mark as reviewed when on (project menu and the clock). */
+function staleItems(p) {
+  const on = !!ws.staleness(p, today());
+  const items = [{ label: 'Track project staleness', icon: I.clock, checked: on, action: () => write(() => ws.trackStaleness(p, !on, today())) }];
+  if (on) items.push({ label: 'Mark project as reviewed', icon: `<span class="uic stale-ok">${I.clock}</span>`, action: () => write(() => ws.markReviewed(p, today())).then(() => toast('Marked as reviewed today')) });
+  return items;
 }
 
 function emptyState(big, small) {
@@ -605,6 +616,7 @@ function renderMain() {
   const title = $('#viewTitle');
   const content = $('#content');
   $('#doneBtn').classList.toggle('on', state.showDone);
+  drawStaleBtn();
   let html = '';
 
   if (v.type === 'project') {
@@ -637,7 +649,6 @@ function renderMain() {
         return `<li><button class="nav-item" data-open-project="${esc(n.path)}"><span class="hash${f.p === 1 ? ' p1' : ''}">#</span>${asapSlot(f)}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="go">${I.chev}</span></button></li>`;
       }).join('')}</ul></section>`;
     }
-    html += stalenessBlock(path);
     const total = doc.sections.reduce((n, s) => n + s.items.filter((t) => t.kind === 'task').length, 0);
     if (!total && !subs.length && state.inlineAdd == null) html += emptyState(path === INBOX ? 'Your inbox is empty' : 'Nothing here yet', 'Tap + to add a task.');
   } else if (v.type === 'today' || v.type === 'upcoming') {
@@ -1447,6 +1458,7 @@ function projectMenuItems(path) {
     );
     if (subProjects(path).length > 1) items.push({ label: 'Sort sub-projects…', icon: I.sort, action: () => sortSubProjects(path) });
   }
+  items.push('-', ...staleItems(path));
   if (ws.everyTask().some((x) => x.project === path && x.task.done)) {
     items.push({ label: 'Bin completed tasks', icon: I.trash, action: () => write(async () => {
       const n = await ws.binCompleted(path);
@@ -1461,7 +1473,7 @@ function viewMenu(anchor) {
   const v = state.view;
   const items = [];
   if (v.type === 'project') items.push(...projectMenuItems(v.path));
-  if (v.type === 'stale') return showMenu(anchor, [{ label: 'Staleness settings…', icon: I.hourglass, action: staleSettings }]);
+  if (v.type === 'stale') return showMenu(anchor, [{ label: 'Staleness settings…', icon: I.clock, action: staleSettings }]);
   if (v.type === 'brief') {
     const live = liveBriefs();
     const cur = (v.path && ws.briefs.find((b) => b.path === v.path)) || live[0];
@@ -1685,7 +1697,7 @@ function settings() {
       <div class="note">Each <b>space</b> (for example Home and Work) is a folder of Markdown files in a private GitHub repository. Projects are folders, each with a <code>tasks.md</code> file you can also edit by hand. Use separate repositories if you want work and home fully apart.</div>
       ${draft.map(card).join('')}
       <button type="button" class="btn" data-act="add">+ Add GitHub space</button>
-      <button type="button" class="btn" data-act="staleness">${I.hourglass}Staleness for ${esc(space().name)}…</button>
+      <button type="button" class="btn" data-act="staleness">${I.clock}Staleness for ${esc(space().name)}…</button>
     </div>
     <div class="dlg-foot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save</button></div>
   </form>`);
@@ -1804,13 +1816,6 @@ $('#nav').onclick = (e) => {
   else if (b.dataset.label) setView({ type: 'label', name: b.dataset.label });
 };
 
-$('#content').addEventListener('change', (e) => {
-  const t = e.target.closest('[data-stale-track]');
-  if (!t || state.view.type !== 'project') return;
-  const p = state.view.path, on = t.checked;
-  write(() => ws.trackStaleness(p, on, today()));
-});
-
 $('#content').addEventListener('click', (e) => {
   const sub = e.target.closest('[data-open-project]');
   if (sub) return setView({ type: 'project', path: sub.dataset.openProject });
@@ -1823,10 +1828,6 @@ $('#content').addEventListener('click', (e) => {
     setView({ type: 'project', path: go.dataset.goProject });
     if (go.dataset.goSection) $('#content').querySelector(`[data-section="${go.dataset.goSection}"]`)?.scrollIntoView({ block: 'start' });
     return;
-  }
-  if (e.target.closest('[data-stale-review]')) {
-    const p = state.view.path;
-    return write(() => ws.markReviewed(p, today())).then(() => toast('Marked as reviewed today'));
   }
   const bo = e.target.closest('[data-brief-open]');
   if (bo) return setView({ type: 'brief', path: bo.dataset.briefOpen });
@@ -2239,6 +2240,7 @@ $('#scrim').onclick = () => document.body.classList.remove('drawer');
 $('#settingsBtn').onclick = () => { document.body.classList.remove('drawer'); settings(); };
 $('#syncBtn').onclick = () => sync();
 $('#doneBtn').onclick = toggleShowDone;
+$('#staleBtn').onclick = staleBtnClick;
 $('#viewMenuBtn').onclick = (e) => viewMenu(e.currentTarget);
 
 document.addEventListener('keydown', (e) => {

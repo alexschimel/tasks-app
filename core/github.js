@@ -46,6 +46,7 @@ export class GitHubStore {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    this.lastLink = res.headers.get('link');
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -121,6 +122,16 @@ export class GitHubStore {
     const q = `sha=${encodeURIComponent(this.cfg.branch)}&per_page=${n}` + (this.root ? `&path=${encodeURIComponent(this.root)}` : '');
     const list = await this.api('GET', `${this.repoUrl}/commits?${q}`);
     return list.map((c) => ({ sha: c.sha, message: c.commit.message, date: c.commit.author?.date || c.commit.committer?.date }));
+  }
+
+  /** Date (ISO) of the first commit that touched a file, or null. */
+  async firstCommitDate(path) {
+    const base = `${this.repoUrl}/commits?sha=${encodeURIComponent(this.cfg.branch)}&path=${encodeURIComponent(this.full(path))}&per_page=100`;
+    let list = await this.api('GET', base);
+    const last = (this.lastLink || '').match(/[?&]page=(\d+)>; rel="last"/);
+    if (last) list = await this.api('GET', `${base}&page=${last[1]}`);
+    const c = list[list.length - 1];
+    return c ? (c.commit.author?.date || c.commit.committer?.date || null) : null;
   }
 
   /** { parent, files: [{ path, status, previous }] } with paths relative to the space. */

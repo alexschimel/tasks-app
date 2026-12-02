@@ -12,6 +12,7 @@
 import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, sectionTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
 
 import { BRIEFS, ARCHIVE, isBriefs, briefFromPath, byNewest } from './briefs.js';
+import { SETTINGS_FILE, parseSettings, serializeSettings, projectStaleness } from './staleness.js';
 import { ORDER_FILE, parseOrder, orderChildren, serializeOrder, moveInOrder, setChildren } from './order.js';
 
 export const TASKS_FILE = 'tasks.md';
@@ -146,6 +147,7 @@ export function applyOp(doc, op, liveId = null) {
       return null;
     }
     case 'projectDescription': setProjectDescription(doc, op.text); return null;
+    case 'projectMeta': setFrontMatterFields(doc, op.fields); return null;
     case 'sectionDescription': {
       const s = sectionOf(doc, op.name, false);
       if (s && s.name) s.description = String(op.text || '').trim();
@@ -175,6 +177,8 @@ function describe(ops) {
     case 'deleteSection': return `Delete section: ${op.name}`;
     case 'createProject': return `Add project: ${op.project}`;
     case 'projectDescription': return `Edit description: ${op.project}`;
+    case 'projectMeta': return op.fields.track_staleness === null ? `Stop tracking staleness: ${op.project}`
+      : op.fields.track_staleness ? `Track staleness: ${op.project}` : `Mark project reviewed: ${op.project}`;
     case 'sectionDescription': return `Edit description: ${op.name}`;
     default: return `Update ${op.project}`;
   }
@@ -191,6 +195,7 @@ export class Workspace {
     this.projects = new Map(); // path -> { sha, base (text on the server, or null), doc (local view) }
     this.folders = new Set();  // every folder path seen (projects may lack a file)
     this.briefs = [];          // assistant briefs, newest first (see briefs.js)
+    this.settings = { sha: null, text: null }; // settings.md (see staleness.js)
     this.briefTexts = new Map(); // path -> { sha, text } of briefs read so far
     this.order = { sha: null, text: null }; // project-order.md (see order.js)
     this.pending = [];         // operations not yet saved to the store
@@ -211,6 +216,7 @@ export class Workspace {
         for (const [path, f] of Object.entries(snap.files)) this.projects.set(path, { sha: f.sha, base: f.base ?? f.text ?? null, doc: null });
         for (const f of snap.folders || []) this.folders.add(f);
         if (snap.order) this.order = snap.order;
+        if (snap.settings) this.settings = snap.settings;
         if (snap.briefs) this.briefs = snap.briefs;
         for (const [p, t] of Object.entries(snap.briefTexts || {})) this.briefTexts.set(p, t);
       }
@@ -227,7 +233,7 @@ export class Workspace {
       // Keep the text of the newest briefs, so they can be read offline.
       const keep = new Set(this.briefs.slice(0, 10).map((b) => b.path));
       const briefTexts = Object.fromEntries([...this.briefTexts].filter(([p]) => keep.has(p)));
-      this.cache.set('snapshot', JSON.stringify({ files, folders: [...this.folders], order: this.order, briefs: this.briefs, briefTexts }));
+      this.cache.set('snapshot', JSON.stringify({ files, folders: [...this.folders], order: this.order, settings: this.settings, briefs: this.briefs, briefTexts }));
       this.cache.set('pending', JSON.stringify(this.pending));
     } catch { /* storage full or blocked */ }
   }
@@ -253,6 +259,9 @@ export class Workspace {
     const of = list.find((f) => f.path === ORDER_FILE);
     if (!of) this.order = { sha: null, text: null };
     else if (of.sha !== this.order.sha) this.order = { sha: of.sha, text: await this.store.readFile(of.path, of.sha) };
+    const sf = list.find((f) => f.path === SETTINGS_FILE);
+    if (!sf) this.settings = { sha: null, text: null };
+    else if (sf.sha !== this.settings.sha) this.settings = { sha: sf.sha, text: await this.store.readFile(sf.path, sf.sha) };
     const briefs = list.map((f) => briefFromPath(f.path, f.sha)).filter(Boolean).sort(byNewest);
     const latest = briefs.find((b) => !b.archived);
     if (latest) await this.readBrief(latest);
@@ -698,6 +707,58 @@ export class Workspace {
     const text = serializeOrder(setChildren(parseOrder(this.order.text), paths, parent, names), paths);
     if (text !== this.order.text) await this.store.commit([{ path: ORDER_FILE, text }], `Reorder projects: ${parent || 'top level'}${label ? ` (${label})` : ''}`);
     await this.sync();
+  }
+
+  // ---------- project staleness ----------
+
+  /** Space settings (settings.md), with defaults. */
+  settingsValues() { return parseSettings(this.settings.text); }
+
+  async saveSettings(values) {
+    await this.needOnline();
+    const text = serializeSettings({ ...this.settingsValues(), ...values });
+    if (text !== this.settings.text) await this.store.commit([{ path: SETTINGS_FILE, text }], 'Update settings');
+    await this.sync();
+  }
+
+  /** Staleness of a project, or null when it doesn't track it. */
+  staleness(project, today) {
+    const doc = this.doc(project);
+    const open = allTasks(doc).map((x) => x.task).filter((t) => !t.done);
+    return projectStaleness(frontMatterFields(doc), open, this.settingsValues(), today);
+  }
+
+  /** Projects past their staleness date, most overdue first: [{ path, ...staleness }]. */
+  staleProjects(today) {
+    const out = [];
+    for (const p of [INBOX, ...this.projectPaths()]) {
+      if (!this.projects.has(p)) continue;
+      const s = this.staleness(p, today);
+      if (s?.stale) out.push({ path: p, ...s });
+    }
+    return out.sort((a, b) => b.overdue - a.overdue);
+  }
+
+  /**
+   * Start (or stop) tracking staleness. On first start, created and reviewed
+   * are set to the date of the project's first commit (today if unknown).
+   */
+  async trackStaleness(project, on, today) {
+    if (!on) return this.run({ kind: 'projectMeta', project, fields: { track_staleness: null } });
+    const f = frontMatterFields(this.doc(project));
+    const fields = { track_staleness: 'yes' };
+    if (!f.created || !f.reviewed) {
+      let first = null;
+      try { first = this.store.firstCommitDate ? await this.store.firstCommitDate(fileOf(project)) : null; } catch { /* offline */ }
+      const d = (first || today).slice(0, 10);
+      if (!f.created) fields.created = d;
+      if (!f.reviewed) fields.reviewed = d;
+    }
+    return this.run({ kind: 'projectMeta', project, fields });
+  }
+
+  markReviewed(project, today) {
+    return this.run({ kind: 'projectMeta', project, fields: { reviewed: today } });
   }
 
   // ---------- assistant briefs ----------

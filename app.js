@@ -1,4 +1,4 @@
-import { Workspace, INBOX, BIN, isNetworkError } from './core/workspace.js';
+import { Workspace, INBOX, BIN, isBin, isNetworkError } from './core/workspace.js';
 import { GitHubStore } from './core/github.js';
 import { LocalStore } from './core/local.js';
 import { recentAgentChanges, undoAgentChange, UndoRefused } from './core/undo.js';
@@ -43,6 +43,7 @@ const I = {
   sort: svg('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 12h6M13 18h4"/>'),
   robot: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="4" r="1"/><circle cx="9.2" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M10 16.3h4M2.5 12.5v2.5M21.5 12.5v2.5"/>'),
   archive: svg('<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5V19h14V8.5M10 12.5h4"/>'),
+  hourglass: svg('<path d="M7 3.5h10M7 20.5h10M8 3.5c0 4.5 8 4.5 8 8.5s-8 4-8 8.5M16 3.5c0 4.5-8 4.5-8 8.5s8 4 8 8.5"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
@@ -450,6 +451,7 @@ function renderSidebar() {
     + filterItem('asap')
     + filterItem('p1')
     + item(v.type === 'followup', 'data-view="followup"', `<span class="uic follow">${I.tag}</span>`, 'Follow up', all.filter((x) => x.task.labels.some(isFollowUp)).length)
+    + staleItem()
     + `<button class="nav-item nav-filters ${othersOpen ? 'open' : ''}" data-filters-toggle><span class="glyph">${I.down}</span><span class="name">Other filters</span></button>`
     + (othersOpen ? `<div class="nav-sub">${OTHER_FILTERS.map(filterItem).join('')}</div>` : '')
     + `<div class="nav-head">Projects<span class="nav-head-actions">${ws.tree().length > 1 ? `<button class="nav-head-more" data-action="projects-menu" aria-label="Projects options" title="Projects options">${I.more}</button>` : ''}<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></span></div>`
@@ -529,6 +531,70 @@ function subProjects(path) {
   return nodes;
 }
 
+// ---------------------------------------------------------------- staleness
+const shortDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const overdueText = (n) => (n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'} ago`);
+/** "Reviewed … · Stale since …" pieces, shared by the project view and the Stale projects list. */
+function staleDates(st, { created = true } = {}) {
+  return [
+    created && st.created ? `<span>Created ${esc(shortDate(st.created))}</span>` : '',
+    st.reviewed ? `<span>Last reviewed ${esc(shortDate(st.reviewed))}</span>` : '',
+    `<span class="${st.stale ? 'stale-red' : ''}">${st.stale ? 'Stale since' : 'Stale on'} ${esc(shortDate(st.staleOn))}${st.stale ? ` (${overdueText(st.overdue)})` : ''}</span>`,
+  ].filter(Boolean).join('');
+}
+function staleItem() {
+  const n = ws.staleProjects(today()).length;
+  if (!n && state.view.type !== 'stale') return '';
+  return `<button class="nav-item ${state.view.type === 'stale' ? 'active' : ''}" data-view="stale"><span class="glyph stale-glyph">${I.hourglass}</span><span class="name">Stale projects</span><span class="count">${n || ''}</span></button>`;
+}
+
+function drawStaleView(title) {
+  title.textContent = 'Stale projects';
+  document.title = 'Stale projects · Tasks';
+  const list = ws.staleProjects(today());
+  if (!list.length) return emptyState('No stale projects', '');
+  return `<ul class="sub-links stale-links">${list.map((st) => {
+    const f = projectFlags(st.path, false);
+    const parent = st.path.includes('/') ? st.path.slice(0, st.path.lastIndexOf('/')).split('/').join(' / ') + ' / ' : '';
+    return `<li><button class="nav-item" data-open-project="${esc(st.path)}"><span class="hash${f.p === 1 ? ' p1' : ''}">#</span>${asapSlot(f)}<span class="name-col"><span class="name"><span class="crumb">${esc(parent)}</span>${esc(projName(st.path))}</span><span class="stale-dates">${staleDates(st, { created: false })}</span></span><span class="count">${countOpen(st.path) || ''}</span><span class="go">${I.chev}</span></button></li>`;
+  }).join('')}</ul>`;
+}
+
+/** Days before a project counts as stale, for this space (saved in settings.md). */
+function staleSettings() {
+  const v = ws.settingsValues();
+  const field = (k, label) => `<label class="field"><span>${label}</span><input type="number" min="1" max="999" inputmode="numeric" name="${k}" value="${esc(v[k])}"></label>`;
+  openDialog(`<form class="dlg"><div class="dlg-head"><h2>Staleness · ${esc(space().name)}</h2></div>
+    <div class="dlg-body"><div class="stale-fields">
+      ${field('stale_after_days', 'Days before a project is stale')}
+      ${field('stale_after_days_p1', 'With a P1 task')}
+      ${field('stale_after_days_u1', 'With a Do ASAP task')}
+    </div></div>
+    <div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Save</button></div></form>`);
+  const f = dlg.querySelector('form');
+  f.querySelector('[data-x]').onclick = closeDialog;
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const vals = {};
+    for (const k of ['stale_after_days', 'stale_after_days_p1', 'stale_after_days_u1']) {
+      const n = parseInt(f[k].value, 10);
+      if (!(n > 0)) return toast('Use a whole number of days');
+      vals[k] = n;
+    }
+    closeDialog();
+    write(() => ws.saveSettings(vals));
+  };
+}
+
+function stalenessBlock(path) {
+  if (isBin(path)) return '';
+  const st = ws.staleness(path, today());
+  return `<section class="staleness ${st ? 'on' : ''}">
+    <label class="switch-row"><input type="checkbox" data-stale-track ${st ? 'checked' : ''}><span class="switch"></span><span>Track staleness</span></label>
+    ${st ? `<div class="stale-dates">${staleDates(st)}</div><button class="btn" data-stale-review>${I.check}Mark project as reviewed</button>` : ''}
+  </section>`;
+}
+
 function emptyState(big, small) {
   return `<div class="empty">${I.done}<div class="big">${esc(big)}</div><div>${esc(small)}</div></div>`;
 }
@@ -571,6 +637,7 @@ function renderMain() {
         return `<li><button class="nav-item" data-open-project="${esc(n.path)}"><span class="hash${f.p === 1 ? ' p1' : ''}">#</span>${asapSlot(f)}<span class="name">${esc(n.name)}</span><span class="count">${countOpen(n.path) || ''}</span><span class="go">${I.chev}</span></button></li>`;
       }).join('')}</ul></section>`;
     }
+    html += stalenessBlock(path);
     const total = doc.sections.reduce((n, s) => n + s.items.filter((t) => t.kind === 'task').length, 0);
     if (!total && !subs.length && state.inlineAdd == null) html += emptyState(path === INBOX ? 'Your inbox is empty' : 'Nothing here yet', 'Tap + to add a task.');
   } else if (v.type === 'today' || v.type === 'upcoming') {
@@ -610,6 +677,8 @@ function renderMain() {
     </form><div id="searchResults"></div>`;
   } else if (v.type === 'brief') {
     html += drawBriefView(title);
+  } else if (v.type === 'stale') {
+    html += drawStaleView(title);
   } else if (v.type === 'bin') {
     title.textContent = 'Bin';
     document.title = 'Bin · Tasks';
@@ -1392,6 +1461,7 @@ function viewMenu(anchor) {
   const v = state.view;
   const items = [];
   if (v.type === 'project') items.push(...projectMenuItems(v.path));
+  if (v.type === 'stale') return showMenu(anchor, [{ label: 'Staleness settings…', icon: I.hourglass, action: staleSettings }]);
   if (v.type === 'brief') {
     const live = liveBriefs();
     const cur = (v.path && ws.briefs.find((b) => b.path === v.path)) || live[0];
@@ -1615,6 +1685,7 @@ function settings() {
       <div class="note">Each <b>space</b> (for example Home and Work) is a folder of Markdown files in a private GitHub repository. Projects are folders, each with a <code>tasks.md</code> file you can also edit by hand. Use separate repositories if you want work and home fully apart.</div>
       ${draft.map(card).join('')}
       <button type="button" class="btn" data-act="add">+ Add GitHub space</button>
+      <button type="button" class="btn" data-act="staleness">${I.hourglass}Staleness for ${esc(space().name)}…</button>
     </div>
     <div class="dlg-foot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save</button></div>
   </form>`);
@@ -1627,6 +1698,7 @@ function settings() {
     f.onclick = async (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'close') return closeDialog();
+      if (act === 'staleness') { closeDialog(); return staleSettings(); }
       if (act === 'discard') {
         const n = ws.pending.length;
         if (!(await confirmAsk({ title: 'Discard unsynced changes?', text: `The ${n} change${n === 1 ? '' : 's'} not yet sent to GitHub will be lost.`, ok: 'Discard' }))) return settings();
@@ -1732,6 +1804,13 @@ $('#nav').onclick = (e) => {
   else if (b.dataset.label) setView({ type: 'label', name: b.dataset.label });
 };
 
+$('#content').addEventListener('change', (e) => {
+  const t = e.target.closest('[data-stale-track]');
+  if (!t || state.view.type !== 'project') return;
+  const p = state.view.path, on = t.checked;
+  write(() => ws.trackStaleness(p, on, today()));
+});
+
 $('#content').addEventListener('click', (e) => {
   const sub = e.target.closest('[data-open-project]');
   if (sub) return setView({ type: 'project', path: sub.dataset.openProject });
@@ -1744,6 +1823,10 @@ $('#content').addEventListener('click', (e) => {
     setView({ type: 'project', path: go.dataset.goProject });
     if (go.dataset.goSection) $('#content').querySelector(`[data-section="${go.dataset.goSection}"]`)?.scrollIntoView({ block: 'start' });
     return;
+  }
+  if (e.target.closest('[data-stale-review]')) {
+    const p = state.view.path;
+    return write(() => ws.markReviewed(p, today())).then(() => toast('Marked as reviewed today'));
   }
   const bo = e.target.closest('[data-brief-open]');
   if (bo) return setView({ type: 'brief', path: bo.dataset.briefOpen });

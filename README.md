@@ -163,6 +163,39 @@ The text is free. The app adds links:
 - P1/Priority 1/Urgent, P2, P3, Do ASAP, Do soon, Do sometimes, Do one day
   and follow up link to their filters, in their colours.
 
+## Project staleness
+
+Turn on **Track staleness** at the bottom of a project to be reminded to
+review it. The project then shows when it was created, when it was last
+reviewed and when it goes stale (red once that date has come). **Mark
+project as reviewed** sets the review date to today. Sub-projects are
+tracked separately. When first turned on, created and last reviewed are set
+to the date of the project's first commit.
+
+The dates live in the front matter of the project's `tasks.md`:
+
+```
+---
+track_staleness: yes
+created: 2026-11-30
+reviewed: 2026-12-02
+---
+```
+
+A project goes stale after 21 days without review, 14 if it has an open P1
+task, 7 if it has an open Do ASAP task (the strictest applies). Change these
+per space in Settings (or from the Stale projects ⋯ menu); they are saved in
+`settings.md` at the top of the space:
+
+```
+- stale_after_days: 21
+- stale_after_days_p1: 14
+- stale_after_days_u1: 7
+```
+
+**Stale projects** in the sidebar lists the projects past their date, most
+overdue first. It only shows when at least one project is stale.
+
 ## Search
 
 **Search** (top of the sidebar, or `/` on a keyboard) finds tasks and

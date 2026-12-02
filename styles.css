@@ -662,7 +662,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .brief-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 14px; margin-bottom: 10px; }
 .brief-meta .glyph { display: grid; color: var(--accent); }
 .brief-meta b { color: var(--text); }
-.brief-body { font-size: 15.5px; line-height: 1.55; max-width: 70ch; }
+.brief-body { font-size: 15.5px; line-height: 1.55; }
 .brief-body p { margin: 0 0 12px; }
 .brief-body ol, .brief-body ul { margin: 0 0 12px; padding-left: 24px; }
 .brief-body li { margin: 4px 0; }

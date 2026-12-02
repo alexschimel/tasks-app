@@ -131,6 +131,38 @@ The order is kept in `project-order.md` at the top of the space, as a
 nested list of project names (indented = sub-project). Projects not listed
 come after the listed ones, by name. The file is optional.
 
+## Assistant briefs
+
+An assistant (or any tool with access to the repository) can leave a brief
+for you: a Markdown file in `Briefs/`, one per brief, named by date and time
+to the second, then the assistant:
+
+```
+Briefs/2026-12-02-080012-pip.md
+```
+```
+---
+assistant: Pip
+time: 2026-12-02T08:00:12+01:00
+---
+
+Good morning! ...any Markdown...
+```
+
+**Assistant brief** (above Today; shown once a space has a brief) opens the
+newest one, with who wrote it and when, and earlier ones below. It is bold
+with a count when a brief arrived since you last opened it on this device.
+Archive moves a brief to `Briefs/Archived/` (separate from the task Bin).
+`Briefs` is a reserved name, not a project.
+
+The text is free. The app adds links:
+- `[[Project]]`, `[[Project/Sub-project]]`, `[[Project/Section]]` and
+  `[[task title]]` open what they name; `[[target|label]]` shows the label.
+- `(Project Name)` links the project name, and an open task's title written
+  word for word links to that task.
+- P1/Priority 1/Urgent, P2, P3, Do ASAP, Do soon, Do sometimes, Do one day
+  and follow up link to their filters, in their colours.
+
 ## Search
 
 **Search** (top of the sidebar, or `/` on a keyboard) finds tasks and

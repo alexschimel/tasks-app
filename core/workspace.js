@@ -11,6 +11,7 @@
 
 import { parseFile, serializeFile, newProjectFile, findTask, makeTask, allTasks, sectionTasks, setProjectDescription, frontMatterFields, setFrontMatterFields } from './format.js';
 
+import { BRIEFS, ARCHIVE, isBriefs, briefFromPath, byNewest } from './briefs.js';
 import { ORDER_FILE, parseOrder, orderChildren, serializeOrder, moveInOrder, setChildren } from './order.js';
 
 export const TASKS_FILE = 'tasks.md';
@@ -189,6 +190,8 @@ export class Workspace {
     this.cache = cache;
     this.projects = new Map(); // path -> { sha, base (text on the server, or null), doc (local view) }
     this.folders = new Set();  // every folder path seen (projects may lack a file)
+    this.briefs = [];          // assistant briefs, newest first (see briefs.js)
+    this.briefTexts = new Map(); // path -> { sha, text } of briefs read so far
     this.order = { sha: null, text: null }; // project-order.md (see order.js)
     this.pending = [];         // operations not yet saved to the store
     this.offline = false;      // the last attempt to save failed for lack of a connection
@@ -208,6 +211,8 @@ export class Workspace {
         for (const [path, f] of Object.entries(snap.files)) this.projects.set(path, { sha: f.sha, base: f.base ?? f.text ?? null, doc: null });
         for (const f of snap.folders || []) this.folders.add(f);
         if (snap.order) this.order = snap.order;
+        if (snap.briefs) this.briefs = snap.briefs;
+        for (const [p, t] of Object.entries(snap.briefTexts || {})) this.briefTexts.set(p, t);
       }
       for (const op of this.pending) if (!this.projects.has(op.project)) this.projects.set(op.project, { sha: null, base: null, doc: null });
       for (const p of this.projects.keys()) this.rebuild(p);
@@ -219,7 +224,10 @@ export class Workspace {
     const files = {};
     for (const [path, p] of this.projects) files[path] = { sha: p.sha, base: p.base };
     try {
-      this.cache.set('snapshot', JSON.stringify({ files, folders: [...this.folders], order: this.order }));
+      // Keep the text of the newest briefs, so they can be read offline.
+      const keep = new Set(this.briefs.slice(0, 10).map((b) => b.path));
+      const briefTexts = Object.fromEntries([...this.briefTexts].filter(([p]) => keep.has(p)));
+      this.cache.set('snapshot', JSON.stringify({ files, folders: [...this.folders], order: this.order, briefs: this.briefs, briefTexts }));
       this.cache.set('pending', JSON.stringify(this.pending));
     } catch { /* storage full or blocked */ }
   }
@@ -245,8 +253,13 @@ export class Workspace {
     const of = list.find((f) => f.path === ORDER_FILE);
     if (!of) this.order = { sha: null, text: null };
     else if (of.sha !== this.order.sha) this.order = { sha: of.sha, text: await this.store.readFile(of.path, of.sha) };
+    const briefs = list.map((f) => briefFromPath(f.path, f.sha)).filter(Boolean).sort(byNewest);
+    const latest = briefs.find((b) => !b.archived);
+    if (latest) await this.readBrief(latest);
+    this.briefs = briefs;
     await Promise.all(list.map(async (f) => {
       const parts = f.path.split('/');
+      if (isBriefs(f.path)) return;
       for (let i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join('/'));
       if (parts[parts.length - 1] !== TASKS_FILE || parts.length < 2) return;
       const project = parts.slice(0, -1).join('/');
@@ -341,7 +354,7 @@ export class Workspace {
   tree() {
     const paths = new Set([...this.folders, ...this.projects.keys()]);
     paths.delete(INBOX);
-    for (const p of [...paths]) if (isBin(p)) paths.delete(p);
+    for (const p of [...paths]) if (isBin(p) || isBriefs(p)) paths.delete(p);
     const nodes = new Map();
     const roots = [];
     for (const p of [...paths].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))) {
@@ -590,6 +603,7 @@ export class Workspace {
     if (!name) throw new Error('Project name is empty');
     const path = parent ? `${parent}/${name}` : name;
     if (isBin(path)) throw new Error(`"${BIN}" is where deleted things go. Please pick another name.`);
+    if (isBriefs(path)) throw new Error(`"${BRIEFS}" is where assistant briefs go. Please pick another name.`);
     if (this.projects.has(path)) return path;
     await this.run({ kind: 'createProject', project: path });
     return path;
@@ -624,7 +638,7 @@ export class Workspace {
     const name = cleanName(newName || path.split('/').pop());
     const newPath = newParent ? `${newParent}/${name}` : name;
     if (newParent === path || newParent.startsWith(path + '/')) throw new Error("A project can't go inside itself");
-    if (isBin(newPath) || newPath === INBOX) throw new Error(`"${newPath}" is reserved. Please pick another name.`);
+    if (isBin(newPath) || isBriefs(newPath) || newPath === INBOX) throw new Error(`"${newPath}" is reserved. Please pick another name.`);
     if (newPath !== path && (this.projects.has(newPath) || this.folders.has(newPath))) throw new Error(`There is already a project called ${name} there.`);
     await this.needOnline();
     const paths = this.projectPaths();
@@ -684,6 +698,32 @@ export class Workspace {
     const text = serializeOrder(setChildren(parseOrder(this.order.text), paths, parent, names), paths);
     if (text !== this.order.text) await this.store.commit([{ path: ORDER_FILE, text }], `Reorder projects: ${parent || 'top level'}${label ? ` (${label})` : ''}`);
     await this.sync();
+  }
+
+  // ---------- assistant briefs ----------
+
+  /** Text of a brief (read once, then kept). */
+  async readBrief(b) {
+    const have = this.briefTexts.get(b.path);
+    if (have && (!b.sha || have.sha === b.sha)) return have.text;
+    const text = await this.store.readFile(b.path, b.sha);
+    this.briefTexts.set(b.path, { sha: b.sha, text });
+    return text;
+  }
+
+  /** The kept text of a brief, or null if it has not been read yet. */
+  briefTextNow(path) { return this.briefTexts.get(path)?.text ?? null; }
+
+  /** Move a brief to Briefs/Archived (or back, with archived = false). */
+  async archiveBrief(path, archived = true) {
+    await this.needOnline();
+    const name = path.split('/').pop();
+    const to = `${archived ? ARCHIVE : BRIEFS}/${name}`;
+    if (to !== path) await this.store.commit([{ path: to, from: path }], `${archived ? 'Archive' : 'Unarchive'} brief: ${name}`);
+    const t = this.briefTexts.get(path);
+    if (t) this.briefTexts.set(to, t);
+    await this.sync();
+    return to;
   }
 
   /** Delete a project and its sub-projects: the folder moves to the Bin. */

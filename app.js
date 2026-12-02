@@ -4,6 +4,7 @@ import { LocalStore } from './core/local.js';
 import { recentAgentChanges, undoAgentChange, UndoRefused } from './core/undo.js';
 import { parseQuickAdd, isoDate } from './core/quickadd.js';
 import { sortNames } from './core/order.js';
+import { parseBrief, renderBrief } from './core/briefs.js';
 import { compareTasks, URGENCY, projectDescription } from './core/format.js';
 
 // ---------------------------------------------------------------- helpers
@@ -40,6 +41,8 @@ const I = {
   moveTo: svg('<path d="M4 6h10M4 12h7M4 18h7M15 13l4 4-4 4M19 17h-6"/>'),
   all: svg('<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>'),
   sort: svg('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 12h6M13 18h4"/>'),
+  robot: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="4" r="1"/><circle cx="9.2" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M10 16.3h4M2.5 12.5v2.5M21.5 12.5v2.5"/>'),
+  archive: svg('<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5V19h14V8.5M10 12.5h4"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
@@ -300,6 +303,114 @@ function countOpen(project) {
   return n;
 }
 
+// ---------------------------------------------------------------- assistant briefs
+const seenKey = () => `todo.briefSeen.${state.spaceId}`;
+const liveBriefs = () => ws.briefs.filter((b) => !b.archived);
+/** Briefs newer than the newest one opened on this device. */
+function unreadBriefs() {
+  const live = liveBriefs();
+  const seen = LS.get(seenKey());
+  if (seen == null) return live.length ? 1 : 0;
+  return live.filter((b) => b.key > seen).length;
+}
+function briefItem() {
+  if (!ws.briefs.length) return '';
+  const n = unreadBriefs();
+  const active = state.view.type === 'brief';
+  return `<button class="nav-item ${active ? 'active' : ''} ${n ? 'unread' : ''}" data-view="brief"><span class="glyph">${I.robot}</span><span class="name">Assistant brief</span>${n ? `<span class="badge">${n}</span>` : '<span class="count"></span>'}</button>`;
+}
+
+/** How brief links find tasks, sections and projects in this space. */
+function briefLinks() {
+  const paths = allProjectPaths();
+  const lower = (x) => x.toLowerCase().trim();
+  const findProject = (name) => {
+    const n = lower(name);
+    return paths.find((p) => lower(p) === n) || paths.filter((p) => lower(p.split('/').pop()) === n)[0] || null;
+  };
+  const projectLink = (p) => ({ attrs: `data-go-project="${esc(p)}"`, class: 'bl-project' });
+  const tasks = ws.everyTask();
+  return {
+    project: (name) => { const p = findProject(name); return p ? projectLink(p) : null; },
+    target(text) {
+      const p = findProject(text);
+      if (p) return projectLink(p);
+      const cut = text.lastIndexOf('/');
+      if (cut > 0) {
+        const pp = findProject(text.slice(0, cut));
+        const name = lower(text.slice(cut + 1));
+        const i = pp ? ws.doc(pp).sections.findIndex((sec) => sec.name && lower(sec.name) === name) : -1;
+        if (i > 0) return { attrs: `data-go-project="${esc(pp)}" data-go-section="${i}"`, class: 'bl-project' };
+      }
+      const t = tasks.find((x) => !x.task.done && lower(x.task.title) === lower(text)) || tasks.find((x) => lower(x.task.title) === lower(text));
+      return t ? { attrs: `data-go-task="${esc(t.task.id)}"`, class: 'bl-task' } : null;
+    },
+    tasks: tasks.filter((x) => !x.task.done && x.task.title.length >= 12)
+      .sort((a, b) => b.task.title.length - a.task.title.length)
+      .map((x) => ({ title: x.task.title, attrs: `data-go-task="${esc(x.task.id)}"` })),
+  };
+}
+
+const briefWhen = (b, parsed) => {
+  const d = parsed?.time ? new Date(parsed.time) : new Date(b.stamp);
+  return isNaN(d) ? new Date(b.stamp) : d;
+};
+const longTime = (d) => d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function briefRow(b) {
+  const p = ws.briefTextNow(b.path) != null ? parseBrief(ws.briefTextNow(b.path)) : null;
+  return `<li><button class="brief-row" data-brief-open="${esc(b.path)}"><span class="glyph">${I.robot}</span><span class="name">${esc(p?.assistant || b.assistant)}</span><span class="when">${esc(longTime(briefWhen(b, p)))}</span></button>
+    <button class="icon" data-brief-archive="${esc(b.path)}" data-archived="${b.archived ? 1 : 0}" aria-label="${b.archived ? 'Unarchive' : 'Archive'}" title="${b.archived ? 'Unarchive' : 'Archive'}">${b.archived ? I.undo : I.archive}</button></li>`;
+}
+
+function archiveBrief(path, archive) {
+  let to = null;
+  write(async () => { to = await ws.archiveBrief(path, archive); }).then(() => {
+    if (!to) return;
+    if (state.view.type === 'brief' && state.view.path === path) state.view = { type: 'brief', path: archive ? null : to };
+    toast(archive ? 'Brief archived' : 'Brief back in the list', { label: 'Undo', run: () => write(() => ws.archiveBrief(to, !archive)) });
+    render();
+  });
+}
+
+function drawBriefView(title) {
+  const v = state.view;
+  const live = liveBriefs();
+  const cur = (v.path && ws.briefs.find((b) => b.path === v.path)) || live[0] || null;
+  title.textContent = 'Assistant brief';
+  document.title = 'Assistant brief · Tasks';
+  let html = '';
+  if (!cur) html += emptyState('No briefs yet', '');
+  else {
+    if (!cur.archived && cur === live[0]) {
+      const seen = LS.get(seenKey());
+      if (seen == null || cur.key > seen) { LS.set(seenKey(), cur.key); setTimeout(renderSidebar); }
+    }
+    const text = ws.briefTextNow(cur.path);
+    if (text == null) {
+      html += '<div class="brief-loading">Loading…</div>';
+      ws.readBrief(cur).then(render, (e) => toast(isNetworkError(e) ? "You're offline. This brief hasn't been downloaded yet." : e.message));
+    } else {
+      const p = parseBrief(text);
+      const when = briefWhen(cur, p);
+      html += `<article class="brief">
+        <div class="brief-meta"><span class="glyph">${I.robot}</span><b>${esc(p.assistant || cur.assistant)}</b>
+          <span class="when" title="${esc(when.toLocaleString())}">${esc(longTime(when))} · ${esc(ago(when.toISOString()))}</span>
+          ${cur.archived ? '<span class="chip">Archived</span>' : ''}</div>
+        <div class="brief-body">${renderBrief(p.body, briefLinks())}</div></article>`;
+    }
+  }
+  const others = live.filter((b) => b !== cur);
+  if (others.length) html += `<section class="section"><div class="section-head"><span class="title">Earlier briefs</span><span class="count">${others.length}</span></div><ul class="brief-list">${others.map(briefRow).join('')}</ul></section>`;
+  const arch = ws.briefs.filter((b) => b.archived && b !== cur);
+  if (arch.length) {
+    html += `<section class="section"><button class="section-head brief-arch-toggle ${state.showArchivedBriefs ? 'open' : ''}" data-brief-archived-toggle><span class="glyph">${I.down}</span><span class="title">Archived briefs</span><span class="count">${arch.length}</span></button>`;
+    if (state.showArchivedBriefs) html += `<ul class="brief-list">${arch.map(briefRow).join('')}</ul>`;
+    html += '</section>';
+  }
+  return html;
+}
+
 function renderSidebar() {
   $('#spaceSwitch').innerHTML = spaces.map((s) => `<button role="tab" data-space="${esc(s.id)}" aria-selected="${s.id === state.spaceId}">${esc(s.name)}</button>`).join('');
   const v = state.view;
@@ -331,6 +442,7 @@ function renderSidebar() {
   $('#nav').innerHTML =
     item(v.type === 'search', 'data-view="search"', I.search, 'Search', '')
     + item(v.type === 'project' && v.path === INBOX, `data-project="${INBOX}"`, I.inbox, 'Inbox', countOpen(INBOX))
+    + briefItem()
     + item(v.type === 'today', 'data-view="today"', I.today, 'Today', todayCount)
     + item(v.type === 'upcoming', 'data-view="upcoming"', I.upcoming, 'Upcoming', '')
     + item(v.type === 'all', 'data-view="all"', I.all, 'All tasks', all.length)
@@ -495,6 +607,8 @@ function renderMain() {
     html += `<form class="search-box" role="search"><span class="glyph">${I.search}</span>
       <input id="searchInput" type="search" placeholder="Search tasks" value="${esc(state.search || '')}" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false">
     </form><div id="searchResults"></div>`;
+  } else if (v.type === 'brief') {
+    html += drawBriefView(title);
   } else if (v.type === 'bin') {
     title.textContent = 'Bin';
     document.title = 'Bin · Tasks';
@@ -1265,6 +1379,12 @@ function viewMenu(anchor) {
   const v = state.view;
   const items = [];
   if (v.type === 'project') items.push(...projectMenuItems(v.path));
+  if (v.type === 'brief') {
+    const live = liveBriefs();
+    const cur = (v.path && ws.briefs.find((b) => b.path === v.path)) || live[0];
+    if (!cur) return;
+    return showMenu(anchor, [{ label: cur.archived ? 'Unarchive brief' : 'Archive brief', icon: I.archive, action: () => archiveBrief(cur.path, !cur.archived) }]);
+  }
   if (v.type === 'bin') { items.push({ label: 'Empty Bin', icon: I.trash, danger: true, action: emptyBin }); return showMenu(anchor, items); }
   items.push({ label: state.showDone ? 'Hide completed' : 'Show completed', icon: I.done, action: toggleShowDone });
   if (ws.store.recentCommits) items.push({ label: 'Recent agent changes', icon: I.undo, action: agentChanges });
@@ -1602,6 +1722,21 @@ $('#nav').onclick = (e) => {
 $('#content').addEventListener('click', (e) => {
   const sub = e.target.closest('[data-open-project]');
   if (sub) return setView({ type: 'project', path: sub.dataset.openProject });
+  // Links in an assistant brief.
+  const go = e.target.closest('[data-go-view],[data-go-project],[data-go-task]');
+  if (go) {
+    e.preventDefault();
+    if (go.dataset.goView) return setView({ type: go.dataset.goView });
+    if (go.dataset.goTask) return ws.locate(go.dataset.goTask) ? openTask(go.dataset.goTask) : toast('That task is gone');
+    setView({ type: 'project', path: go.dataset.goProject });
+    if (go.dataset.goSection) $('#content').querySelector(`[data-section="${go.dataset.goSection}"]`)?.scrollIntoView({ block: 'start' });
+    return;
+  }
+  const bo = e.target.closest('[data-brief-open]');
+  if (bo) return setView({ type: 'brief', path: bo.dataset.briefOpen });
+  const ba = e.target.closest('[data-brief-archive]');
+  if (ba) return archiveBrief(ba.dataset.briefArchive, ba.dataset.archived !== '1');
+  if (e.target.closest('[data-brief-archived-toggle]')) { state.showArchivedBriefs = !state.showArchivedBriefs; return render(); }
   const actEl = e.target.closest('[data-action]');
   if (!actEl) return;
   const act = actEl.dataset.action;

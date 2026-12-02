@@ -802,6 +802,17 @@ function locationLabel(project, sectionName) {
   return projName(project) + (sectionName ? ` / ${sectionName}` : '');
 }
 
+/** Close the task and show it in its project, scrolled to and flashed. */
+function goToTask(id, project) {
+  closeSheet();
+  setView({ type: 'project', path: project });
+  const row = $('#content').querySelector(`.task[data-id="${CSS.escape(id)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center' });
+  row.classList.add('flash');
+  setTimeout(() => row.classList.remove('flash'), 1600);
+}
+
 function openTask(id) {
   if (sheet.id !== id) sheet.addingSub = null;
   sheet.id = id;
@@ -882,7 +893,7 @@ function drawTask(el) {
         <button type="button" class="pill" data-s="edit-desc">${I.text}${task.description ? 'Edit description' : 'Description'}</button>
         ${task.labels.length ? '' : `<button type="button" class="pill" data-s="labels">${I.tag}Labels</button>`}
         ${task.subtasks?.length || sheet.addingSub === task.id ? '' : `<button type="button" class="pill" data-s="add-sub">${I.subtask}Sub-task</button>`}
-        <button type="button" class="pill" data-s="move">${I.moveTo}Move to…</button>
+        <button type="button" class="pill" data-s="goto">${I.folder}Go to project</button>
       </div>
     </div>
     ${subtaskCard(task)}
@@ -921,6 +932,7 @@ function drawTask(el) {
     else if (s === 'urgency') urgencyMenu(a);
     else if (s === 'labels') labelPicker();
     else if (s === 'move') movePicker();
+    else if (s === 'goto') goToTask(task.id, project);
     else if (s === 'more') {
       showMenu(a, [
         { label: task.done ? 'Mark as not done' : 'Mark as done', icon: I.done, action: () => write(() => ws.updateTask(project, task.id, { done: !task.done })) },

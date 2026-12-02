@@ -690,3 +690,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .brief-arch-toggle .glyph { display: grid; color: var(--muted); }
 .brief-arch-toggle .glyph svg { width: 16px; height: 16px; transform: rotate(-90deg); transition: transform .15s; }
 .brief-arch-toggle.open .glyph svg { transform: none; }
+
+/* A task just jumped to from its task view */
+.task.flash { animation: task-flash 1.6s ease-out; }
+@keyframes task-flash { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }

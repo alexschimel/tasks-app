@@ -115,6 +115,7 @@ const state = {
   spaceId: LS.get('todo.space') || spaces[0].id,
   view: LS.json('todo.view', { type: 'project', path: INBOX }),
   otherFilters: LS.get('todo.otherFilters') === '1',
+  labelsOpen: LS.get('todo.labelsOpen') === '1',
   showDone: false,
   collapsed: new Set(LS.json('todo.collapsed', [])),
   inlineAdd: null,   // key of the section showing an inline add form
@@ -454,10 +455,11 @@ function renderSidebar() {
     + staleItem()
     + `<button class="nav-item nav-filters ${othersOpen ? 'open' : ''}" data-filters-toggle><span class="glyph">${I.down}</span><span class="name">Other filters</span></button>`
     + (othersOpen ? `<div class="nav-sub">${OTHER_FILTERS.map(filterItem).join('')}</div>` : '')
+    + (labels.length ? `<button class="nav-item nav-filters ${state.labelsOpen ? 'open' : ''}" data-labels-toggle><span class="glyph">${I.down}</span><span class="name">Labels</span></button>`
+      + (state.labelsOpen ? `<div class="nav-sub">${labels.map((l) =>
+        item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('')}</div>` : '') : '')
     + `<div class="nav-head">Projects<span class="nav-head-actions">${ws.tree().length > 1 ? `<button class="nav-head-more" data-action="projects-menu" aria-label="Projects options" title="Projects options">${I.more}</button>` : ''}<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></span></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
-    + (labels.length ? `<div class="nav-head">Labels</div>` + labels.map((l) =>
-      item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('') : '')
     + `<div class="nav-gap"></div>` + item(v.type === 'bin', 'data-view="bin"', I.trash, 'Bin', ws.binItems().length);
 }
 
@@ -1791,6 +1793,12 @@ $('#nav').onclick = (e) => {
     const p = tog.dataset.toggle;
     state.collapsed.has(p) ? state.collapsed.delete(p) : state.collapsed.add(p);
     LS.set('todo.collapsed', JSON.stringify([...state.collapsed]));
+    renderSidebar();
+    return;
+  }
+  if (e.target.closest('[data-labels-toggle]')) {
+    state.labelsOpen = !state.labelsOpen;
+    LS.set('todo.labelsOpen', state.labelsOpen ? '1' : '0');
     renderSidebar();
     return;
   }

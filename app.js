@@ -40,6 +40,9 @@ const I = {
   subtask: svg('<path d="M6 4v10a3 3 0 0 0 3 3h9M15 14l3 3-3 3"/>'),
   moveTo: svg('<path d="M4 6h10M4 12h7M4 18h7M15 13l4 4-4 4M19 17h-6"/>'),
   all: svg('<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/>'),
+  arrowUp: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+  arrowDown: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V5.5a1.5 1.5 0 0 0-1.5-1.5H5.5A1.5 1.5 0 0 0 4 5.5V14a1.5 1.5 0 0 0 1.5 1.5h3"/>'),
   sort: svg('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 12h6M13 18h4"/>'),
   robot: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="4" r="1"/><circle cx="9.2" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M10 16.3h4M2.5 12.5v2.5M21.5 12.5v2.5"/>'),
   archive: svg('<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5V19h14V8.5M10 12.5h4"/>'),
@@ -1469,6 +1472,40 @@ function projectMenuItems(path) {
   return items;
 }
 
+/** Sidebar ⋯ / right-click menu: actions on the project as an item in the list of projects. */
+function sidebarProjectMenuItems(path) {
+  const items = [
+    { label: 'Add project above', icon: I.arrowUp, action: () => newProjectNextTo(path, 'above') },
+    { label: 'Add project below', icon: I.arrowDown, action: () => newProjectNextTo(path, 'below') },
+    { label: 'Add sub-project', icon: I.folder, action: () => newProject(path) },
+    '-',
+    { label: 'Rename project', icon: I.edit, action: () => renameProject(path) },
+    { label: 'Move project', icon: I.folder, action: () => moveProject(path) },
+    { label: 'Duplicate project', icon: I.copy, action: () => duplicateProject(path) },
+  ];
+  if (subProjects(path).length > 1) items.push({ label: 'Sort sub-projects…', icon: I.sort, action: () => sortSubProjects(path) });
+  items.push('-', { label: 'Delete project', icon: I.trash, danger: true, action: () => deleteProject(path) });
+  return items;
+}
+
+async function newProjectNextTo(path, where) {
+  const parent = parentPath(path);
+  const sibs = ws.childOrder(parent);
+  const name = path.split('/').pop();
+  const before = where === 'above' ? name : sibs[sibs.indexOf(name) + 1] || null;
+  const res = await ask({ title: 'Add project', label: 'Name', ok: 'Add' });
+  if (!res || !res.value) return;
+  let np;
+  await write(async () => { np = await ws.addProjectAt(res.value, parent, before); });
+  if (np) setView({ type: 'project', path: np });
+}
+
+async function duplicateProject(path) {
+  let np;
+  await write(async () => { np = await ws.duplicateProject(path); });
+  if (np) { toast(`Duplicated as ${projName(np)}`); setView({ type: 'project', path: np }); }
+}
+
 function viewMenu(anchor) {
   const v = state.view;
   const items = [];
@@ -1808,7 +1845,7 @@ $('#nav').onclick = (e) => {
   }
   const more = e.target.closest('[data-project-menu]');
   if (more) {
-    showMenu(more, projectMenuItems(more.dataset.projectMenu));
+    showMenu(more, sidebarProjectMenuItems(more.dataset.projectMenu));
     more.closest('.nav-item').classList.add('menu-open');
     return;
   }
@@ -2086,7 +2123,7 @@ let pdrag = null;
 const parentPath = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 
 $('#nav').addEventListener('pointerdown', (e) => {
-  if (pdrag || drag || e.button > 0) return;
+  if (pdrag || drag || e.button > 0 || (e.pointerType === 'mouse' && e.ctrlKey)) return;
   const item = e.target.closest('.nav-item[data-project]');
   if (!item || item.dataset.project === INBOX || e.target.closest('.twisty, .nav-more')) return;
   if (e.pointerType === 'mouse') e.preventDefault();
@@ -2096,7 +2133,15 @@ $('#nav').addEventListener('pointerdown', (e) => {
   document.addEventListener('pointerup', onProjectUp);
   document.addEventListener('pointercancel', onProjectCancel);
 });
-$('#nav').addEventListener('contextmenu', (e) => { if (e.target.closest('.nav-item[data-project]')) e.preventDefault(); });
+$('#nav').addEventListener('contextmenu', (e) => {
+  const item = e.target.closest('.nav-item[data-project]');
+  if (!item) return;
+  e.preventDefault();
+  // Right-click with a mouse opens the project's menu (touch long-press stays drag).
+  if (pdrag?.active || drag || item.dataset.project === INBOX || e.pointerType === 'touch' || e.pointerType === 'pen') return;
+  showMenu({ getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }, sidebarProjectMenuItems(item.dataset.project), { align: 'left' });
+  item.classList.add('menu-open');
+});
 
 function startProjectDrag() {
   const d = pdrag;

@@ -118,9 +118,12 @@ middle to put it inside; sub-projects and tasks move along. Inbox and Bin
 stay put. Dragging projects needs a connection.
 
 On a computer, hovering a project in the sidebar shows ⋯ in place of its
-task count. It opens the project's actions (description, sections,
-sub-project, rename, move, bin completed tasks, delete) without leaving the
-view you are in.
+task count; right-clicking the project opens the same menu. It holds the
+actions on the project as an item in the list, without leaving the view you
+are in: add a project above or below it, add a sub-project, rename, move,
+duplicate (a copy with its sections, tasks and sub-projects, placed right
+after it), sort sub-projects and delete. Descriptions, sections, staleness
+and Bin completed tasks are in the ⋯ menu inside the project.
 
 A project's # (or arrow, for a project with sub-projects) turns red when
 the project has an open P1 task. A stopwatch next to it means at least one
@@ -167,7 +170,7 @@ The text is free. The app adds links:
 
 The clock next to Show completed (in a project) tracks whether the project
 needs a review: grey when off, green when tracking, red with a count of days
-once the project is stale. Click it, or use the project's ⋯ menu, to turn
+once the project is stale. Click it, or use the ⋯ menu inside the project, to turn
 **Track project staleness** on or off and to **Mark project as reviewed**.
 Sub-projects are tracked separately. When first turned on, the review date
 is set to the date of the project's first commit.
@@ -215,7 +218,7 @@ folder at the top of the space (the name `Bin` is reserved).
   `tasks.md` front matter gets `deleted: YYYY-MM-DD` and `from: <path>`.
 - Deleting a section moves its tasks to the Bin under `Project > Section`.
 - The Bin view (bottom of the sidebar) has Restore on each item, and
-  **Empty Bin** in its ⋯ menu. Each project's ⋯ menu has
+  **Empty Bin** in its ⋯ menu. The ⋯ menu inside each project has
   **Bin completed tasks**.
 
 ## AI agents

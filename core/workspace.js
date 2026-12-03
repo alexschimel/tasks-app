@@ -618,6 +618,57 @@ export class Workspace {
     return path;
   }
 
+  /**
+   * Create a project under parent ('' = top level) right before the sibling
+   * named beforeName (null = last). Returns its path.
+   */
+  async addProjectAt(name, parent, beforeName = null) {
+    name = cleanName(name);
+    const path = parent ? `${parent}/${name}` : name;
+    if (this.projects.has(path) || this.folders.has(path)) throw new Error(`There is already a project called ${name} there.`);
+    await this.addProject(name, parent || null);
+    await this.placeProject(path, parent || '', beforeName);
+    return path;
+  }
+
+  /**
+   * Copy a project with its sections, tasks and sub-projects. The copy is
+   * called "<name> copy" (or "copy 2", ...) and goes right after the original.
+   * One commit. Returns the copy's path.
+   */
+  async duplicateProject(path) {
+    await this.needOnline();
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    const name = path.split('/').pop();
+    const taken = (n) => { const p = parent ? `${parent}/${n}` : n; return this.projects.has(p) || this.folders.has(p); };
+    let copy = `${name} copy`;
+    for (let n = 2; taken(copy); n++) copy = `${name} copy ${n}`;
+    const newPath = parent ? `${parent}/${copy}` : copy;
+    const files = await this.store.listFiles();
+    const changes = [];
+    for (const f of files.filter((x) => x.path.startsWith(path + '/'))) {
+      let text = await this.store.readFile(f.path, f.sha);
+      if (f.path === fileOf(path)) {
+        const doc = parseFile(text);
+        if (doc.preamble[0] === `# ${name}`) { doc.preamble[0] = `# ${copy}`; text = serializeFile(doc); }
+      }
+      changes.push({ path: newPath + f.path.slice(path.length), text });
+    }
+    if (!changes.length) changes.push({ path: fileOf(newPath), text: defaultText(newPath) });
+    const paths = this.projectPaths();
+    const inside = paths.filter((p) => p === path || p.startsWith(path + '/'));
+    const allPaths = [...paths, ...inside.map((p) => newPath + p.slice(path.length))];
+    // Copy the order of everything inside, then put the copy after the original.
+    const map = setChildren(parseOrder(this.order.text), paths, parent, this.childOrder(parent));
+    for (const [k, v] of [...map]) if (k === path || k.startsWith(path + '/')) map.set(newPath + k.slice(path.length), [...v]);
+    const sibs = map.get(parent);
+    sibs.splice(sibs.indexOf(name) + 1, 0, copy);
+    changes.push({ path: ORDER_FILE, text: serializeOrder(map, allPaths) });
+    await this.store.commit(changes, `Duplicate project: ${path} -> ${newPath}`);
+    await this.sync();
+    return newPath;
+  }
+
   /** Moving, renaming and deleting projects need a connection (they touch many files). */
   async needOnline() {
     await this.flush();

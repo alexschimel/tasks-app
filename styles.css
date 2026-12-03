@@ -16,7 +16,7 @@
   --u1: #c2416d;
   --u2: #b88a00;
   --u3: #2a9a84;
-  --u4: #b5794c;
+  --u4: #8e3cc0;
   --follow: #8e3cc0;
   --danger: #c0392b;
   --radius: 10px;
@@ -43,7 +43,7 @@
     --u1: #d4507e;
     --u2: #e8c547;
     --u3: #72cbb7;
-    --u4: #dba985;
+    --u4: #a54fd6;
     --follow: #a54fd6;
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
@@ -676,7 +676,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .blink.bl-task, .blink.bl-project { color: var(--text); }
 .blink.f-p1 { color: var(--p1); } .blink.f-p2 { color: var(--p2); } .blink.f-p3 { color: var(--p3); }
 .blink.f-asap { color: var(--u1); } .blink.f-u2 { color: var(--u2); } .blink.f-u3 { color: var(--u3); } .blink.f-u4 { color: var(--u4); }
-.blink.f-followup { color: var(--follow); }
+.blink.f-u5 { color: var(--muted); }
 .blink-missing { font-weight: 600; }
 .brief-loading { color: var(--muted); padding: 20px 0; }
 .brief-list { list-style: none; margin: 0; padding: 0; }

@@ -61,3 +61,15 @@ test('setting priority on a task with repeated Do ASAP saves one of each', async
   const text = files['Work/tasks.md'].replace(/ (created|modified):\S+/g, '');
   assert.equal(text, '# Work\n\n- [ ] Report !p1 !u1\n- [ ] Sub parent\n  - [ ] Child !p2 !u1\n');
 });
+
+test('u4 is Waiting, u5 means no urgency', async () => {
+  const { URGENCY } = await import('../core/format.js');
+  const { parseQuickAdd } = await import('../core/quickadd.js');
+  assert.equal(URGENCY[4], 'Waiting');
+  assert.equal(parseTaskLine('Reply from Sam !u4').urgency, 4);
+  assert.equal(parseTaskLine('Whenever !u5').urgency, null);
+  assert.equal(formatTaskLine(makeTask({ ...parseTaskLine('Whenever !u5') })), '- [ ] Whenever');
+  assert.equal(parseTaskLine('Old @waiting').urgency, 4);
+  assert.equal(parseQuickAdd('Call back u5').urgency, null);
+  assert.equal(parseQuickAdd('Call back u4').urgency, 4);
+});

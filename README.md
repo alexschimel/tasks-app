@@ -6,13 +6,13 @@ no subscription.
 
 - Nested projects, sections, P1–P4 priorities (colour the checkbox), labels,
   dates, and a Markdown description per task.
-- Inbox, Today, Upcoming, All tasks, Do ASAP, Priority 1 and Follow up views,
-  plus one view per label. **Other filters** (click to open) holds Priority 2-4,
-  Do soon, Do sometimes and Do one day. A task added from a filter view gets
-  that filter.
+- Inbox, Today, Upcoming, All tasks, Do ASAP, Priority 1 and Waiting views.
+  **Other filters** (click to open) holds Priority 2-4, Do soon, Do sometimes
+  and No urgency; **Labels** holds one view per label. A task added from a
+  filter view gets that filter.
 - Separate **spaces** (e.g. Home and Work), each pointing at its own repository
   or folder. Switch at the top of the sidebar.
-- Quick add understands `p1`–`p4`, `u1`–`u4`, `@label`, `#Project`, `today`,
+- Quick add understands `p1`–`p4`, `u1`–`u5`, `@label`, `#Project`, `today`,
   `tomorrow`, weekday names, `next week` and `2026-12-24`.
 - Works offline for reading (last synced copy); changes need a connection.
 
@@ -49,14 +49,14 @@ Optional section description.
 - A task is a top-level `- [ ]` (open) or `- [x]` (done) line.
 - `!p1`–`!p3` set priority (no tag means P4), `@word` is a label,
   `due:YYYY-MM-DD` is a date.
-- `!u1`–`!u4` set urgency: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one
-  day. No tag means no urgency. Older labels `@do_ASAP`,
-  `@do_soon`, `@do_sometimes`, `@do_one_day` are read as urgency and
-  rewritten as `!u` tags the next time that file is saved.
+- `!u1`–`!u4` set urgency: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Waiting
+  (waiting on someone or something; nothing to do yet). No tag (or `!u5`)
+  means no urgency. Older labels `@do_ASAP`, `@do_soon`, `@do_sometimes`
+  and `@waiting` are read as urgency and rewritten as `!u` tags the next
+  time that file is saved.
 - A task has at most one priority, one urgency and one of each label. If a
   line repeats one (say `!u1 !u1`, or `!p2 !p1`), the highest is kept and
   the line is written back cleanly the next time that file is saved.
-- `@follow_up` is an ordinary label with its own sidebar shortcut.
 - `created:YYYY-MM-DD` and `modified:YYYY-MM-DD` are added automatically
   when a task is added or changed (completing, editing, moving to another
   section or project; not reordering). Tasks from before this feature have
@@ -90,7 +90,7 @@ subtasks move with it.
 
 On a computer you can also drag a task (from any list) onto the sidebar:
 onto a project to move it there (to the top, with its subtasks; hovering a
-collapsed project's arrow opens it), or onto Do ASAP, Priority 1, Follow up
+collapsed project's arrow opens it), or onto Do ASAP, Priority 1, Waiting
 or one of the other filters to set that on the task. Each drop has Undo in its message. The order is the
 order of the lines in tasks.md.
 
@@ -160,8 +160,8 @@ The text is free. The app adds links:
   `[[task title]]` open what they name; `[[target|label]]` shows the label.
 - `(Project Name)` or just `(Name)` links a project with that name, and an
   open task's title written word for word links to that task.
-- P1/Priority 1/Urgent, P2, P3, Do ASAP, Do soon, Do sometimes, Do one day
-  and follow up link to their filters, in their colours.
+- P1/Priority 1/Urgent, P2, P3, Do ASAP, Do soon, Do sometimes, Waiting
+  (capital W) and No urgency link to their filters, in their colours.
 
 ## Project staleness
 

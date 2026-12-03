@@ -44,6 +44,7 @@ const I = {
   robot: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5"/><circle cx="12" cy="4" r="1"/><circle cx="9.2" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M10 16.3h4M2.5 12.5v2.5M21.5 12.5v2.5"/>'),
   archive: svg('<rect x="3.5" y="4.5" width="17" height="4" rx="1"/><path d="M5 8.5V19h14V8.5M10 12.5h4"/>'),
   clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  waiting: svg('<path d="M7 3.5h10M7 20.5h10M8 3.5c0 4.5 8 4.5 8 8.5s-8 4-8 8.5M16 3.5c0 4.5-8 4.5-8 8.5s8 4 8 8.5"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   section: svg('<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M4 10h16"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>'),
@@ -66,16 +67,15 @@ function dueLabel(iso) {
   return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 }
 const projName = (p) => (p === INBOX ? 'Inbox' : p.split('/').pop());
-// "Follow up" is a label; any spelling (follow_up, Follow-up, followup) counts.
-const isFollowUp = (l) => l.toLowerCase().replace(/[-_\s]/g, '') === 'followup';
-// Filter views: p1..p4 by priority, asap and u2..u4 by urgency.
+// Filter views: p1..p4 by priority; asap, u2..u4 by urgency, u5 = no urgency.
 const viewPriority = (type) => Number(/^p([1-4])$/.exec(type)?.[1]) || null;
-const viewUrgency = (type) => (type === 'asap' ? 1 : Number(/^u([2-4])$/.exec(type)?.[1]) || null);
-const OTHER_FILTERS = ['p2', 'p3', 'p4', 'u2', 'u3', 'u4'];
-const filterName = (type) => (viewPriority(type) ? `Priority ${viewPriority(type)}` : URGENCY[viewUrgency(type)]);
+const viewUrgency = (type) => (type === 'asap' ? 1 : Number(/^u([2-5])$/.exec(type)?.[1]) || null);
+const NO_URGENCY = 5;
+const urgencyIs = (task, u) => (u === NO_URGENCY ? !task.urgency : task.urgency === u);
+const OTHER_FILTERS = ['p2', 'p3', 'p4', 'u2', 'u3', 'u5'];
+const filterName = (type) => (viewPriority(type) ? `Priority ${viewPriority(type)}` : viewUrgency(type) === NO_URGENCY ? 'No urgency' : URGENCY[viewUrgency(type)]);
 const filterIcon = (type) => (viewPriority(type) ? `<span class="uic" style="color:var(--p${viewPriority(type)})">${I.flagFill}</span>` : urgencyIcon(viewUrgency(type)));
-const followUpLabel = () => ws.labels().find(isFollowUp) || 'follow_up';
-const urgencyIcon = (u) => `<span class="uic u${u || 0}">${I.urgency}</span>`;
+const urgencyIcon = (u) => `<span class="uic u${u && u < 5 ? u : 0}">${u === 4 ? I.waiting : I.urgency}</span>`;
 
 // ---------------------------------------------------------------- spaces
 const DEMO = {
@@ -113,7 +113,7 @@ function wsFor(space) {
 // ---------------------------------------------------------------- state
 const state = {
   spaceId: LS.get('todo.space') || spaces[0].id,
-  view: LS.json('todo.view', { type: 'project', path: INBOX }),
+  view: ((v) => (v.type === 'followup' ? { type: 'u4' } : v))(LS.json('todo.view', { type: 'project', path: INBOX })),
   otherFilters: LS.get('todo.otherFilters') === '1',
   labelsOpen: LS.get('todo.labelsOpen') === '1',
   showDone: false,
@@ -438,7 +438,7 @@ function renderSidebar() {
 
   const filterItem = (type) => {
     const p = viewPriority(type), u = viewUrgency(type);
-    return item(v.type === type, `data-view="${type}"`, filterIcon(type), filterName(type), all.filter((x) => (p ? x.task.priority === p : x.task.urgency === u)).length);
+    return item(v.type === type, `data-view="${type}"`, filterIcon(type), filterName(type), all.filter((x) => (p ? x.task.priority === p : urgencyIs(x.task, u))).length);
   };
   const othersOpen = state.otherFilters;
   const labels = ws.labels();
@@ -451,13 +451,13 @@ function renderSidebar() {
     + item(v.type === 'all', 'data-view="all"', I.all, 'All tasks', all.length)
     + filterItem('asap')
     + filterItem('p1')
-    + item(v.type === 'followup', 'data-view="followup"', `<span class="uic follow">${I.tag}</span>`, 'Follow up', all.filter((x) => x.task.labels.some(isFollowUp)).length)
+    + filterItem('u4')
     + staleItem()
     + `<button class="nav-item nav-filters ${othersOpen ? 'open' : ''}" data-filters-toggle><span class="glyph">${I.down}</span><span class="name">Other filters</span></button>`
     + (othersOpen ? `<div class="nav-sub">${OTHER_FILTERS.map(filterItem).join('')}</div>` : '')
     + (labels.length ? `<button class="nav-item nav-filters ${state.labelsOpen ? 'open' : ''}" data-labels-toggle><span class="glyph">${I.down}</span><span class="name">Labels</span></button>`
       + (state.labelsOpen ? `<div class="nav-sub">${labels.map((l) =>
-        item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, isFollowUp(l) ? `<span class="uic follow">${I.tag}</span>` : I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('')}</div>` : '') : '')
+        item(v.type === 'label' && v.name === l, `data-label="${esc(l)}"`, I.tag, l, all.filter((x) => x.task.labels.includes(l)).length)).join('')}</div>` : '') : '')
     + `<div class="nav-head">Projects<span class="nav-head-actions">${ws.tree().length > 1 ? `<button class="nav-head-more" data-action="projects-menu" aria-label="Projects options" title="Projects options">${I.more}</button>` : ''}<button data-action="new-project" aria-label="Add project" title="Add project">${I.plus}</button></span></div>`
     + (tree(ws.tree(), 0) || '<div class="nav-item" style="color:var(--faint)">No projects yet</div>')
     + `<div class="nav-gap"></div>` + item(v.type === 'bin', 'data-view="bin"', I.trash, 'Bin', ws.binItems().length);
@@ -466,12 +466,12 @@ function renderSidebar() {
 function taskRow(task, project, { showProject = false, sectionName = null, depth = 0, parentId = null, parentTitle = null } = {}) {
   const t = today();
   const meta = [];
-  if (task.urgency) meta.push(`<span class="urg u${task.urgency}">${I.urgency}${URGENCY[task.urgency]}</span>`);
+  if (task.urgency) meta.push(`<span class="urg u${task.urgency}">${task.urgency === 4 ? I.waiting : I.urgency}${URGENCY[task.urgency]}</span>`);
   if (task.due) {
     const cls = task.due < t && !task.done ? 'overdue' : task.due === t ? 'today' : '';
     meta.push(`<span class="due ${cls}">${I.cal}${esc(dueLabel(task.due))}</span>`);
   }
-  for (const l of task.labels) meta.push(`<span class="label ${isFollowUp(l) ? 'follow' : ''}">${esc(l)}</span>`);
+  for (const l of task.labels) meta.push(`<span class="label">${esc(l)}</span>`);
   if (depth === 0 && task.subtasks?.length && state.view.type !== 'project') {
     meta.push(`<span class="subcount">${I.subtask}${task.subtasks.filter((t) => t.done).length}/${task.subtasks.length}</span>`);
   }
@@ -495,7 +495,7 @@ function inlineAddForm(key) {
   return `<form class="inline-add" data-key="${esc(key)}">
     <input name="q" placeholder="Task name" autocomplete="off" enterkeyhint="done">
     <div class="chips"></div>
-    <div class="hint">Type p1–p4 for priority, u1–u4 for urgency, @label, and today, tomorrow or a weekday for a date.</div>
+    <div class="hint">Type p1–p4 for priority, u1–u5 for urgency, @label, and today, tomorrow or a weekday for a date.</div>
     <div class="actions"><button type="button" class="btn" data-action="cancel-add">Cancel</button><button class="btn primary" disabled>Add task</button></div>
   </form>`;
 }
@@ -709,16 +709,14 @@ function renderMain() {
             <div class="meta"><span>Project · ${it.count} task${it.count === 1 ? '' : 's'}</span><span>${esc(when(it.deleted))}</span></div></div>
           <button class="btn" data-action="restore" data-bin-project="${esc(it.path)}">Restore</button></li>`).join('')}</ul>`;
     if (!items.length) html += emptyState('The Bin is empty', 'Deleted tasks, sections and projects land here.');
-  } else if (v.type === 'label' || v.type === 'followup' || v.type === 'all' || viewPriority(v.type) || viewUrgency(v.type)) {
+  } else if (v.type === 'label' || v.type === 'all' || viewPriority(v.type) || viewUrgency(v.type)) {
     const p = viewPriority(v.type), u = viewUrgency(v.type);
     const spec = p
       ? { title: filterName(v.type), match: (t) => t.priority === p, empty: `Nothing at priority ${p}`, hint: '' }
       : u
-      ? { title: filterName(v.type), match: (t) => t.urgency === u, empty: `Nothing marked ${URGENCY[u]}`, hint: '' }
+      ? { title: filterName(v.type), match: (t) => urgencyIs(t, u), empty: u === NO_URGENCY ? 'Every task has an urgency' : u === 4 ? 'Not waiting on anything' : `Nothing marked ${URGENCY[u]}`, hint: '' }
       : v.type === 'all'
       ? { title: 'All tasks', match: () => true, empty: 'No tasks yet', hint: '' }
-      : v.type === 'followup'
-        ? { title: 'Follow up', match: (t) => t.labels.some(isFollowUp), empty: 'Nothing to follow up', hint: 'Add the follow_up label to a task to see it here.' }
         : { title: '@' + v.name, match: (t) => t.labels.includes(v.name), empty: 'No tasks with this label', hint: '' };
     title.textContent = spec.title;
     document.title = spec.title.replace(/^@/, '') + ' · Tasks';
@@ -970,7 +968,7 @@ function drawTask(el) {
       <button type="button" class="prop" data-s="date"><span class="prop-icon due ${dueCls}">${I.cal}</span><span class="prop-text ${task.due ? '' : 'muted'}">${task.due ? esc(dueLabel(task.due)) : 'Date'}</span></button>
       <button type="button" class="prop" data-s="priority"><span class="prop-icon" style="color:var(--p${task.priority})">${task.priority < 4 ? I.flagFill : I.flag}</span><span class="prop-text">Priority ${task.priority}</span></button>
       <button type="button" class="prop" data-s="urgency"><span class="prop-icon">${urgencyIcon(task.urgency)}</span><span class="prop-text ${task.urgency ? '' : 'muted'}">${task.urgency ? URGENCY[task.urgency] : 'Urgency'}</span></button>
-      ${task.labels.length ? `<button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text label-list">${task.labels.map((l) => `<span class="chip ${isFollowUp(l) ? 'follow' : ''}">@${esc(l)}</span>`).join('')}</span></button>` : ''}
+      ${task.labels.length ? `<button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text label-list">${task.labels.map((l) => `<span class="chip">@${esc(l)}</span>`).join('')}</span></button>` : ''}
       <div class="pills">
         <button type="button" class="pill" data-s="edit-desc">${I.text}${task.description ? 'Edit description' : 'Description'}</button>
         ${task.labels.length ? '' : `<button type="button" class="pill" data-s="labels">${I.tag}Labels</button>`}
@@ -1314,9 +1312,9 @@ function quickAdd() {
     project: v.type === 'project' ? v.path : INBOX,
     section: null,
     priority: viewPriority(v.type) || 4,
-    urgency: viewUrgency(v.type),
+    urgency: viewUrgency(v.type) === NO_URGENCY ? null : viewUrgency(v.type),
     due: v.type === 'today' ? t : null,
-    labels: v.type === 'label' ? [v.name] : v.type === 'followup' ? [followUpLabel()] : [],
+    labels: v.type === 'label' ? [v.name] : [],
   };
   sheet.layers.forEach((l) => l.remove());
   sheet.layers = [];
@@ -1999,7 +1997,7 @@ function onDragMove(e) {
 
 // Desktop: drop a task on a project in the sidebar to move it there (to the
 // top), or on Do ASAP / Priority 1 / Follow up to set that on it.
-const NAV_DROPS = { followup: 'Follow up' };
+const NAV_DROPS = {};
 const isNavDrop = (view) => !!(view && (NAV_DROPS[view] || viewPriority(view) || viewUrgency(view)));
 function overNav(d) {
   const el = document.elementFromPoint(d.x, d.y);
@@ -2045,18 +2043,15 @@ function dropOnNav(d) {
   }
   const undo = (changes) => ({ label: 'Undo', run: () => write(() => ws.updateTask(project, task.id, changes)) });
   const p = viewPriority(value), u = viewUrgency(value);
-  if (u && task.urgency !== u) {
+  if (u && !urgencyIs(task, u)) {
     const was = task.urgency || null;
-    write(() => ws.updateTask(project, task.id, { urgency: u }));
-    toast(`Set to ${URGENCY[u]}`, undo({ urgency: was }));
+    const to = u === NO_URGENCY ? null : u;
+    write(() => ws.updateTask(project, task.id, { urgency: to }));
+    toast(to ? `Set to ${URGENCY[to]}` : 'Urgency removed', undo({ urgency: was }));
   } else if (p && task.priority !== p) {
     const was = task.priority;
     write(() => ws.updateTask(project, task.id, { priority: p }));
     toast(`Set to Priority ${p}`, undo({ priority: was }));
-  } else if (value === 'followup' && !task.labels.some(isFollowUp)) {
-    const was = [...task.labels];
-    write(() => ws.updateTask(project, task.id, { labels: [...task.labels, followUpLabel()] }));
-    toast('Added Follow up', undo({ labels: was }));
   }
 }
 const onDragUp = () => drag && endDrag(true);

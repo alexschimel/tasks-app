@@ -1,6 +1,6 @@
 // Quick-add parser: "Call mum tomorrow p1 @phone #Family"
 // Returns { title, priority, urgency, labels, due, project } (project is a name or null).
-// Urgency is u1..u4 in lowercase, so a title like "U2 tickets" stays as typed.
+// Urgency is u1..u5 in lowercase (u5 = none), so a title like "U2 tickets" stays as typed.
 // Pure module, shared by the web app and future tools.
 
 export function isoDate(d) {
@@ -20,7 +20,7 @@ export function parseQuickAdd(input, now = new Date()) {
 
   // Each shortcut counts once; if typed again, the last one wins.
   text = text.replace(/(?<=\s)!?p([1-4])(?=\s)/gi, (_, n) => { priority = Number(n); return ''; });
-  text = text.replace(/(?<=\s)!?u([1-4])(?=\s)/g, (_, n) => { urgency = Number(n); return ''; });
+  text = text.replace(/(?<=\s)!?u([1-5])(?=\s)/g, (_, n) => { urgency = n === '5' ? null : Number(n); return ''; });
   text = text.replace(/(\s)@([^\s@]+)/g, (_, s, n) => { if (!labels.some((l) => l.toLowerCase() === n.toLowerCase())) labels.push(n); return s; });
   text = text.replace(/(\s)#([^\s#]+)/, (_, s, n) => { project = n.replace(/_/g, ' '); return s; });
 

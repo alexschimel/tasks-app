@@ -34,7 +34,7 @@ test('markdown rendering', () => {
 });
 
 test('brief links', () => {
-  const html = renderBrief('See [[Work]], [[Nope]] and [[Buy milk|the milk]]. Check (Project DS Tasks) and (Project Other). Finish the MBES slides today. 4 tagged Do ASAP, 21 marked P1, Urgent ones, 12 tagged follow_up, Priority 2.', link);
+  const html = renderBrief('See [[Work]], [[Nope]] and [[Buy milk|the milk]]. Check (Project DS Tasks) and (Project Other). Finish the MBES slides today. 4 tagged Do ASAP, 21 marked P1, Urgent ones, 12 Waiting, 3 with No urgency, Priority 2.', link);
   assert.match(html, /<a class="blink " data-go-project="Work">Work<\/a>/);
   assert.match(html, /<span class="blink-missing">Nope<\/span>/);
   assert.match(html, /<a class="blink bl-task" data-go-task="t1">the milk<\/a>/);
@@ -43,7 +43,8 @@ test('brief links', () => {
   assert.match(html, /data-go-view="asap">Do ASAP</);
   assert.match(html, /data-go-view="p1">P1</);
   assert.match(html, /data-go-view="p1">Urgent</);
-  assert.match(html, /data-go-view="followup">follow_up</);
+  assert.match(html, /data-go-view="u4">Waiting</);
+  assert.match(html, /data-go-view="u5">No urgency</);
   assert.match(html, /data-go-view="p2">Priority 2</);
 });
 

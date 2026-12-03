@@ -29,23 +29,24 @@
 //   - Text between "# Title" and the first task or section is the project's
 //     description; text between "## Section" and its first task is that
 //     section's description.
-//   - Tokens in the task line: !p1..!p4 priority, !u1..!u4 urgency,
+//   - Tokens in the task line: !p1..!p4 priority, !u1..!u5 urgency,
 //     @label, due:YYYY-MM-DD.
 //   - created:YYYY-MM-DD and modified:YYYY-MM-DD are set automatically when
 //     a task is added or changed (older tasks may have neither).
 //   - Deleted items go to the Bin folder (see workspace.js); a binned task
 //     carries deleted:YYYY-MM-DD.
-//   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Do one day.
+//   - Urgency levels: 1 Do ASAP, 2 Do soon, 3 Do sometimes, 4 Waiting (on
+//     someone or something; nothing to do yet). No tag (or !u5) = no urgency.
 //     No !u token means no urgency. Older labels @do_ASAP,
-//     @do_soon, @do_sometimes and @do_one_day are read as urgency too.
+//     @do_soon, @do_sometimes and @waiting are read as urgency too.
 
 const TASK_RE = /^[-*+] \[( |x|X)\]\s?(.*)$/;
 const SECTION_RE = /^##\s+(.+?)\s*#*\s*$/;
 const PRIORITY_RE = /(^|\s)!p([1-4])(?=\s|$)/i;
-const URGENCY_RE = /(^|\s)!u([1-4])(?=\s|$)/i;
+const URGENCY_RE = /(^|\s)!u([1-5])(?=\s|$)/i;
 
-export const URGENCY = { 1: 'Do ASAP', 2: 'Do soon', 3: 'Do sometimes', 4: 'Do one day' };
-const URGENCY_LABELS = { doasap: 1, dosoon: 2, dosometimes: 3, dooneday: 4 };
+export const URGENCY = { 1: 'Do ASAP', 2: 'Do soon', 3: 'Do sometimes', 4: 'Waiting' };
+const URGENCY_LABELS = { doasap: 1, dosoon: 2, dosometimes: 3, waiting: 4 };
 const labelKey = (l) => l.toLowerCase().replace(/[-_\s]/g, '');
 const LABEL_RE = /(^|\s)@([^\s@]+)/g;
 const DUE_RE = /(^|\s)due:(\d{4}-\d{2}-\d{2})(?=\s|$)/i;
@@ -74,7 +75,7 @@ export function parseTaskLine(text) {
   };
   const ps = all(PRIORITY_RE).map(Number);
   if (ps.length) priority = Math.min(...ps);
-  const us = all(URGENCY_RE).map(Number);
+  const us = all(URGENCY_RE).map(Number).filter((n) => n < 5); // !u5 = no urgency
   if (us.length) urgency = Math.min(...us);
   due = all(DUE_RE)[0] || null;
   const created = all(CREATED_RE)[0] || null;

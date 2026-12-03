@@ -74,8 +74,8 @@ const FILTER_WORDS = [
   [/\bDo[\s_-]ASAP\b/gi, 'asap'],
   [/\bDo[\s_-]soon\b/gi, 'u2'],
   [/\bDo[\s_-]sometimes\b/gi, 'u3'],
-  [/\bDo[\s_-]one[\s_-]day\b/gi, 'u4'],
-  [/@?\bfollow[\s_-]?ups?\b/gi, 'followup'],
+  [/\bWaiting\b/g, 'u4'],
+  [/\bNo urgency\b/gi, 'u5'],
 ];
 
 /**

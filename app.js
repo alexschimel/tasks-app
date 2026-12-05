@@ -556,31 +556,8 @@ function drawStaleView(title) {
   }).join('')}</ul>`;
 }
 
-/** Days before a project counts as stale, for this space (saved in settings.md). */
-function staleSettings() {
-  const v = ws.settingsValues();
-  const field = (k, label) => `<label class="field"><span>${label}</span><input type="number" min="1" max="999" inputmode="numeric" name="${k}" value="${esc(v[k])}"></label>`;
-  openDialog(`<form class="dlg"><div class="dlg-head"><h2>Staleness · ${esc(space().name)}</h2></div>
-    <div class="dlg-body"><div class="stale-fields">
-      ${field('stale_after_days', 'Days before a project is stale')}
-      ${field('stale_after_days_p1', 'With a P1 task')}
-      ${field('stale_after_days_u1', 'With a Do ASAP task')}
-    </div></div>
-    <div class="dlg-foot"><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Save</button></div></form>`);
-  const f = dlg.querySelector('form');
-  f.querySelector('[data-x]').onclick = closeDialog;
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    const vals = {};
-    for (const k of ['stale_after_days', 'stale_after_days_p1', 'stale_after_days_u1']) {
-      const n = parseInt(f[k].value, 10);
-      if (!(n > 0)) return toast('Use a whole number of days');
-      vals[k] = n;
-    }
-    closeDialog();
-    write(() => ws.saveSettings(vals));
-  };
-}
+/** Staleness thresholds live in Settings, under Staleness. */
+function staleSettings() { settings('staleness'); }
 
 /** The clock next to Show completed: grey off, green tracking, red with days when stale. */
 function drawStaleBtn() {
@@ -1914,10 +1891,16 @@ function toggleShowDone() {
 }
 
 // ---------------------------------------------------------------- settings
-function settings() {
+const STALE_KEYS = ['stale_after_days', 'stale_after_days_p1', 'stale_after_days_u1'];
+
+/** Settings: a menu of Spaces and Staleness; tapping one expands its settings. */
+function settings(openSec = null) {
   const draft = spaces.map((s) => ({ ...s }));
+  const staleStart = ws.settingsValues();
+  const staleDraft = Object.fromEntries(STALE_KEYS.map((k) => [k, String(staleStart[k] ?? '')]));
+  let open = openSec;
   const card = (s, i) => s.type === 'local'
-    ? `<div class="space-card"><h3>${esc(s.name)} <button type="button" class="btn danger" data-remove="${i}">Remove</button></h3><small style="color:var(--faint)">Sample data saved in this browser only. Remove it once your own spaces are set up.</small></div>`
+    ? `<div class="space-card"><h3>${esc(s.name)} <button type="button" class="btn danger" data-remove="${i}">Remove</button></h3><small style="color:var(--faint)">Sample data saved in this browser only.</small></div>`
     : `<div class="space-card" data-i="${i}">
       <h3><span>${esc(s.name || 'New space')}</span><button type="button" class="btn danger" data-remove="${i}">Remove</button></h3>
       <div class="row">
@@ -1929,38 +1912,55 @@ function settings() {
         <label class="field"><span>Repository</span><input data-k="repo" value="${esc(s.repo)}" placeholder="tasks" autocapitalize="off" autocorrect="off"></label>
         <label class="field" style="max-width:120px"><span>Branch</span><input data-k="branch" value="${esc(s.branch || 'main')}" autocapitalize="off"></label>
       </div>
-      <label class="field"><span>Access token</span><input data-k="token" class="secret" type="text" value="${esc(s.token)}" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><small>Fine-grained token with <b>Contents: read and write</b> on this repository only. It stays on this device.</small></label>
+      <label class="field"><span>Access token</span><input data-k="token" class="secret" type="text" value="${esc(s.token)}" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <button type="button" class="btn" data-test="${i}">Test connection</button> <span class="test-result" style="font-size:13px"></span>
     </div>`;
+  const staleField = (k, label) => `<label class="field"><span>${label}</span><input type="number" min="1" max="999" inputmode="numeric" data-stale="${k}" value="${esc(staleDraft[k])}"></label>`;
+  const sec = (id, icon, title, meta, body) => `<section class="set-sec${open === id ? ' open' : ''}">
+      <button type="button" class="set-row" data-sec="${id}" aria-expanded="${open === id}">${icon}<span class="set-title">${title}</span><span class="set-meta">${meta}</span><span class="set-chev">${I.chev}</span></button>
+      ${open === id ? `<div class="set-body">${body}</div>` : ''}
+    </section>`;
+  const pendingBlock = () => ws.pending.length ? `<div class="note pending-note"><b>${ws.pending.length} change${ws.pending.length === 1 ? '' : 's'} in ${esc(space().name)} not synced yet.</b>${lastError ? ` Last error: ${esc(lastError)}` : ''}
+        <div style="margin-top:8px"><button type="button" class="btn danger" data-act="discard">Discard unsynced changes</button></div></div>` : '';
   const draw = () => openDialog(`<form class="dlg">
     <div class="dlg-head"><h2>Settings</h2><button type="button" class="icon" data-act="close" aria-label="Close">${I.close}</button></div>
-    <div class="dlg-body">
-      ${ws.pending.length ? `<div class="note pending-note"><b>${ws.pending.length} change${ws.pending.length === 1 ? '' : 's'} in ${esc(space().name)} not synced yet.</b> They're kept on this device and sent when you're back online.${lastError ? ` Last error: ${esc(lastError)}` : ''}
-        <div style="margin-top:8px"><button type="button" class="btn danger" data-act="discard">Discard unsynced changes</button></div></div>` : ''}
-      <div class="note">Each <b>space</b> (for example Home and Work) is a folder of Markdown files in a private GitHub repository. Projects are folders, each with a <code>tasks.md</code> file you can also edit by hand. Use separate repositories if you want work and home fully apart.</div>
-      ${draft.map(card).join('')}
-      <button type="button" class="btn" data-act="add">+ Add GitHub space</button>
-      <button type="button" class="btn" data-act="staleness">${I.clock}Staleness for ${esc(space().name)}…</button>
+    <div class="dlg-body set-menu">
+      ${sec('spaces', I.folder, 'Spaces', esc(draft.map((s) => s.name).filter(Boolean).join(', ')) + (ws.pending.length ? ` <span class="set-dot" title="Unsynced changes"></span>` : ''),
+        `${pendingBlock()}${draft.map(card).join('')}<button type="button" class="btn" data-act="add">+ Add GitHub space</button>`)}
+      ${sec('staleness', I.clock, 'Staleness', esc(space().name),
+        `<div class="stale-fields">
+          ${staleField('stale_after_days', 'Days before a project is stale')}
+          ${staleField('stale_after_days_p1', 'With a P1 task')}
+          ${staleField('stale_after_days_u1', 'With a Do ASAP task')}
+        </div>`)}
     </div>
     <div class="dlg-foot"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save</button></div>
   </form>`);
-  const readInputs = () => dlg.querySelectorAll('.space-card[data-i]').forEach((c) => {
-    const s = draft[Number(c.dataset.i)];
-    c.querySelectorAll('[data-k]').forEach((inp) => { s[inp.dataset.k === 'label' ? 'name' : inp.dataset.k] = inp.value.trim(); });
-  });
+  const readInputs = () => {
+    dlg.querySelectorAll('.space-card[data-i]').forEach((c) => {
+      const s = draft[Number(c.dataset.i)];
+      c.querySelectorAll('[data-k]').forEach((inp) => { s[inp.dataset.k === 'label' ? 'name' : inp.dataset.k] = inp.value.trim(); });
+    });
+    dlg.querySelectorAll('[data-stale]').forEach((inp) => { staleDraft[inp.dataset.stale] = inp.value.trim(); });
+  };
+  const redraw = () => { readInputs(); draw(); wire(); };
   const wire = () => {
     const f = dlg.querySelector('form');
     f.onclick = async (e) => {
+      const secBtn = e.target.closest('[data-sec]');
+      if (secBtn) {
+        open = open === secBtn.dataset.sec ? null : secBtn.dataset.sec;
+        return redraw();
+      }
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'close') return closeDialog();
-      if (act === 'staleness') { closeDialog(); return staleSettings(); }
       if (act === 'discard') {
         const n = ws.pending.length;
-        if (!(await confirmAsk({ title: 'Discard unsynced changes?', text: `The ${n} change${n === 1 ? '' : 's'} not yet sent to GitHub will be lost.`, ok: 'Discard' }))) return settings();
+        if (!(await confirmAsk({ title: 'Discard unsynced changes?', text: `The ${n} change${n === 1 ? '' : 's'} not yet sent to GitHub will be lost.`, ok: 'Discard' }))) return settings('spaces');
         ws.discardPending();
         lastError = null;
         render();
-        return settings();
+        return settings('spaces');
       }
       if (act === 'add') {
         readInputs();
@@ -1996,8 +1996,20 @@ function settings() {
       e.preventDefault();
       readInputs();
       const bad = draft.find((s) => s.type === 'github' && (!s.name || !s.owner || !s.repo || !s.token));
-      if (bad) return toast('Each GitHub space needs a name, owner, repository and token');
+      if (bad) { open = 'spaces'; draw(); wire(); return toast('Each GitHub space needs a name, owner, repository and token'); }
       if (!draft.length) return toast('Keep at least one space');
+      const staleVals = {};
+      let staleChanged = false;
+      for (const k of STALE_KEYS) {
+        const n = parseInt(staleDraft[k], 10);
+        if (!(n > 0)) { open = 'staleness'; draw(); wire(); return toast('Use a whole number of days'); }
+        staleVals[k] = n;
+        if (n !== Number(staleStart[k])) staleChanged = true;
+      }
+      const spacesChanged = JSON.stringify(spaces) !== JSON.stringify(draft);
+      closeDialog();
+      if (staleChanged) write(() => ws.saveSettings(staleVals));
+      if (!spacesChanged) return;
       for (const s of draft) {
         const old = spaces.find((o) => o.id === s.id);
         if (old && JSON.stringify(old) !== JSON.stringify(s)) workspaces.delete(s.id);
@@ -2005,7 +2017,6 @@ function settings() {
       spaces = draft;
       LS.set('todo.spaces', JSON.stringify(spaces));
       if (!spaces.find((s) => s.id === state.spaceId)) state.spaceId = spaces[0].id;
-      closeDialog();
       switchSpace(state.spaceId);
     };
   };

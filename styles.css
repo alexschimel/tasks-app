@@ -848,3 +848,20 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .ph-subs-head { gap: 4px; padding-right: 0; }
 .ph-subs-head .count { margin-left: 4px; }
 .ph-subs-head .icon-btn { width: 32px; height: 32px; }
+
+/* ---------- settings menu ---------- */
+.set-menu { padding-top: 2px; }
+.set-sec { border-bottom: 1px solid var(--line); }
+.set-sec:last-child { border-bottom: 0; }
+.set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 4px; text-align: left; font-size: 16px; }
+.set-row > svg { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.set-title { font-weight: 600; flex: none; }
+.set-meta { flex: 1; min-width: 0; color: var(--faint); font-size: 14px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-chev { display: grid; flex: none; color: var(--faint); transition: transform .15s; }
+.set-chev svg { width: 16px; height: 16px; }
+.set-sec.open .set-chev { transform: rotate(90deg); }
+.set-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); vertical-align: middle; margin-left: 4px; }
+.set-body { padding: 0 4px 14px; }
+.set-body .space-card:first-child { margin-top: 0; }
+.set-body .stale-fields { padding-top: 4px; }
+.set-body .stale-fields .field { margin: 0; }

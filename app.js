@@ -942,6 +942,11 @@ function openTask(id) {
   drawTask(el);
 }
 
+addEventListener('resize', () => {
+  const el = sheet.id && sheet.layers.length === 1 ? sheet.layers[0].firstElementChild : null;
+  if (el && el.dataset.mode === 'view' && el.dataset.layout !== (wide() ? 'wide' : 'phone')) drawTask(el);
+});
+
 /** Redraw the open task sheet after a save or sync. */
 function refreshSheet() {
   if (!sheet.id || !sheet.layers.length) return;
@@ -949,6 +954,21 @@ function refreshSheet() {
   if (el.dataset.mode === 'edit') return; // don't clobber typing
   if (!ws.locate(sheet.id)) { closeSheet(); return; }
   drawTask(el);
+}
+
+/** One sub-task row: checkbox, title, then date, sub-task count and labels. */
+function subRow(s) {
+  const t = today();
+  const dueCls = s.due ? (s.due < t && !s.done ? 'overdue' : s.due === t ? 'today' : '') : '';
+  const meta = [
+    s.due ? `<span class="sub-due ${dueCls}">${I.cal}${esc(dueLabel(s.due))}</span>` : '',
+    s.subtasks?.length ? `<span>${I.subtask}${s.subtasks.filter((x) => x.done).length}/${s.subtasks.length}</span>` : '',
+    ...s.labels.map((l) => `<span class="sub-label">@${esc(l)}</span>`),
+  ].join('');
+  return `<div class="sub-row task p${s.priority} ${s.done ? 'done' : ''}" data-sub="${s.id}">
+    <button type="button" class="check" data-s="sub-toggle" aria-label="${s.done ? 'Reopen' : 'Complete'} sub-task">${I.check}</button>
+    <div class="sub-main" data-s="sub-open"><div class="title">${esc(s.title)}</div>${meta ? `<div class="sub-meta">${meta}</div>` : ''}</div>
+  </div>`;
 }
 
 /** Sub-tasks: open ones, the add field, then completed ones (can be hidden). */
@@ -961,19 +981,7 @@ function subtaskBlock(task) {
   const open = subs.filter((t) => !t.done);
   const collapsed = LS.get('todo.subsCollapsed') === '1';
   const hideDone = LS.get('todo.subsHideDone') === '1';
-  const t = today();
-  const row = (s) => {
-    const dueCls = s.due ? (s.due < t && !s.done ? 'overdue' : s.due === t ? 'today' : '') : '';
-    const meta = [
-      s.due ? `<span class="sub-due ${dueCls}">${I.cal}${esc(dueLabel(s.due))}</span>` : '',
-      s.subtasks?.length ? `<span>${I.subtask}${s.subtasks.filter((x) => x.done).length}/${s.subtasks.length}</span>` : '',
-      ...s.labels.map((l) => `<span class="sub-label">@${esc(l)}</span>`),
-    ].join('');
-    return `<div class="sub-row task p${s.priority} ${s.done ? 'done' : ''}" data-sub="${s.id}">
-      <button type="button" class="check" data-s="sub-toggle" aria-label="${s.done ? 'Reopen' : 'Complete'} sub-task">${I.check}</button>
-      <div class="sub-main" data-s="sub-open"><div class="title">${esc(s.title)}</div>${meta ? `<div class="sub-meta">${meta}</div>` : ''}</div>
-    </div>`;
-  };
+  const row = subRow;
   return `<div class="td-subs ${collapsed ? 'collapsed' : ''}">
     <div class="sub-head">
       <button type="button" class="sub-toggle-all" data-s="subs-collapse" aria-expanded="${!collapsed}"><span class="glyph">${I.down}</span><span>Sub-tasks</span>${subs.length ? `<span class="count">${done.length}/${subs.length}</span>` : ''}</button>
@@ -1009,19 +1017,74 @@ function sideField(label, s, value, { empty = false, clear = '' } = {}) {
     <div class="td-value" role="button" tabindex="0" data-s="${s}"><span class="td-val">${value}</span>${clear ? `<button type="button" class="td-clear" data-s="${clear}" aria-label="Remove">${I.close}</button>` : `<span class="td-chev">${I.down}</span>`}</div></div>`;
 }
 
+/** Sub-tasks on phones: a heading with collapse and +, then a card. */
+function phoneSubs(task) {
+  const subs = task.subtasks || [];
+  const done = subs.filter((t) => t.done);
+  const open = subs.filter((t) => !t.done);
+  const collapsed = subs.length && LS.get('todo.subsCollapsed') === '1' && sheet.addingSub !== task.id;
+  const hideDone = LS.get('todo.subsHideDone') === '1';
+  return `<div class="ph-subs ${collapsed ? 'collapsed' : ''}">
+    <div class="ph-subs-head">
+      <span class="ph-subs-title">Sub-tasks</span>${subs.length ? `<span class="count">${done.length}/${subs.length}</span>` : ''}
+      ${done.length && !collapsed ? `<button type="button" class="mini-btn" data-s="subs-done">${hideDone ? 'Show completed' : 'Hide completed'}</button>` : '<span class="ph-spacer"></span>'}
+      ${subs.length ? `<button type="button" class="icon-btn ph-collapse" data-s="subs-collapse" aria-label="${collapsed ? 'Show' : 'Hide'} sub-tasks" aria-expanded="${!collapsed}">${I.down}</button>` : ''}
+      <button type="button" class="icon-btn" data-s="add-sub" aria-label="Add sub-task">${I.plus}</button>
+    </div>
+    ${collapsed ? '' : `<div class="card ph-subs-list">
+      ${open.map(subRow).join('')}
+      <form class="sub-add"><span class="plus">${I.plus}</span><input placeholder="Add sub-task" autocomplete="off" enterkeyhint="done"></form>
+      ${hideDone ? '' : done.map(subRow).join('')}
+    </div>`}
+  </div>`;
+}
+
+/** The task on phones: one card with the main fields as rows, the rest as chips. */
+function phoneTaskHtml({ task, project, section, parent }) {
+  const t = today();
+  const dueCls = task.due ? (task.due < t ? 'overdue' : task.due === t ? 'today' : 'set') : '';
+  const where = esc(project === INBOX ? 'Inbox' : projName(project)) + (section.name ? `<span class="prop-sub">&nbsp;/ ${esc(section.name)}</span>` : '');
+  return head('', { right: 'more' }) + `<div class="sheet-body">
+    <div class="card">
+      ${parent ? `<button type="button" class="t-parent" data-s="parent">${I.subtask}<span>${esc(parent.title)}</span></button>` : ''}
+      <div class="t-head task p${task.priority} ${task.done ? 'done' : ''}">
+        <button type="button" class="check" data-s="toggle" aria-label="${task.done ? 'Reopen' : 'Complete'} task">${I.check}</button>
+        <div class="t-main">
+          <div class="t-title" data-s="edit-title">${esc(task.title)}</div>
+          ${task.description ? `<div class="t-desc" data-s="edit-desc">${linkify(task.description)}</div>` : ''}
+        </div>
+      </div>
+      <button type="button" class="prop" data-s="move"><span class="prop-icon">${project === INBOX ? I.inbox : '<span class="prop-hash">#</span>'}</span><span class="prop-text">${where}</span></button>
+      <button type="button" class="prop" data-s="date"><span class="prop-icon due ${dueCls}">${I.cal}</span><span class="prop-text ${task.due ? `due ${dueCls}` : 'muted'}">${task.due ? esc(dueLabel(task.due)) : 'Date'}</span></button>
+      <button type="button" class="prop" data-s="priority"><span class="prop-icon" style="color:var(--p${task.priority})">${task.priority < 4 ? I.flagFill : I.flag}</span><span class="prop-text">Priority ${task.priority}</span></button>
+      ${task.urgency ? `<button type="button" class="prop" data-s="urgency"><span class="prop-icon">${urgencyIcon(task.urgency)}</span><span class="prop-text">${URGENCY[task.urgency]}</span></button>` : ''}
+      ${task.labels.length ? `<button type="button" class="prop" data-s="labels"><span class="prop-icon">${I.tag}</span><span class="prop-text label-list">${task.labels.map((l) => `<span class="chip">@${esc(l)}</span>`).join('')}</span></button>` : ''}
+      <div class="pills">
+        ${task.description ? '' : `<button type="button" class="pill" data-s="edit-desc">${I.text}Description</button>`}
+        ${task.urgency ? '' : `<button type="button" class="pill" data-s="urgency">${urgencyIcon(0)}Urgency</button>`}
+        ${task.labels.length ? '' : `<button type="button" class="pill" data-s="labels">${I.tag}Labels</button>`}
+        <button type="button" class="pill" data-s="goto">${I.folder}Go to project</button>
+      </div>
+    </div>
+    ${phoneSubs(task)}
+    ${task.created || task.modified ? `<div class="t-stamps">${[task.created && `Created ${fmtStamp(task.created)}`, task.modified && `Modified ${fmtStamp(task.modified)}`].filter(Boolean).join(' · ')}</div>` : ''}
+  </div>`;
+}
+
 function drawTask(el) {
   const hit = ws.locate(sheet.id);
   if (!hit) return closeSheet();
   const { task, project, section, parent } = hit;
   el.dataset.mode = 'view';
-  el.classList.add('detail');
+  const isWide = wide();
+  el.classList.toggle('detail', isWide);
   const typing = el.querySelector('.sub-add input')?.value || '';
   const scroll = el.querySelector('.sheet-body')?.scrollTop || 0;
   const t = today();
   const dueCls = task.due ? (task.due < t ? 'overdue' : task.due === t ? 'today' : 'set') : '';
   const where = (project === INBOX ? `<span class="td-ic">${I.inbox}</span>` : '<span class="hash">#</span>')
     + `<span class="td-txt wrap">${esc(project === INBOX ? 'Inbox' : project.split('/').join(' / '))}${section.name ? ` / ${esc(section.name)}` : ''}</span>`;
-  el.innerHTML = `<div class="td-head">
+  el.innerHTML = !isWide ? phoneTaskHtml(hit) : `<div class="td-head">
       <nav class="crumbs" aria-label="Location">${crumbsHtml(project, section, parent)}</nav>
       <button type="button" class="round sm" data-s="more" aria-label="More options">${I.more}</button>
       <button type="button" class="round sm" data-s="close" aria-label="Close">${I.close}</button>
@@ -1056,6 +1119,7 @@ function drawTask(el) {
       </aside>
     </div>`;
   el.querySelector('.sheet-body').scrollTop = scroll;
+  el.dataset.layout = isWide ? 'wide' : 'phone';
   const subInput = el.querySelector('.sub-add input');
   if (subInput) {
     subInput.value = typing;
@@ -1091,13 +1155,20 @@ function drawTask(el) {
     if (s === 'sub-toggle' && subId) { const h = ws.locate(subId); if (h) write(() => ws.updateTask(project, subId, { done: !h.task.done })); return; }
     if (s === 'sub-open' && subId) { openTask(subId); return; }
     if (s === 'parent' && parent) { openTask(parent.id); return; }
-    if (s === 'add-sub') { sheet.addingSub = task.id; drawTask(el); return; }
+    if (s === 'add-sub') {
+      sheet.addingSub = task.id;
+      LS.set('todo.subsCollapsed', '0');
+      drawTask(el);
+      el.querySelector('.sub-add input')?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (s === 'subs-collapse') { LS.set('todo.subsCollapsed', LS.get('todo.subsCollapsed') === '1' ? '0' : '1'); drawTask(el); return; }
     if (s === 'subs-done') { LS.set('todo.subsHideDone', LS.get('todo.subsHideDone') === '1' ? '0' : '1'); drawTask(el); return; }
     if (s === 'close') closeSheet();
     else if (s === 'toggle') { write(() => ws.updateTask(project, task.id, { done: !task.done })); }
     else if (s === 'edit-title') editText(el, 'title');
     else if (s === 'edit-desc') editText(el, 'desc');
+    else if (s === 'goto') goToTask(task.id, project);
     else if (s === 'clear-date') sheet.target.update({ due: null });
     else if (s === 'date') datePicker(a);
     else if (s === 'priority') priorityMenu(a);
@@ -1129,6 +1200,7 @@ function editText(el, focus) {
   if (!hit) return;
   const { task, project } = hit;
   el.dataset.mode = 'edit';
+  if (!wide()) return editTextSheet(el, focus, task, project);
   const main = el.querySelector('.t-main');
   main.innerHTML = `<div class="td-edit">
       <textarea class="t-title-input" rows="1" placeholder="Task name" enterkeyhint="done">${esc(task.title)}</textarea>
@@ -1162,6 +1234,43 @@ function editText(el, focus) {
     const b = e.target.closest('[data-e]');
     if (b?.dataset.e === 'cancel') cancel();
     if (b?.dataset.e === 'save') save();
+  };
+}
+
+/** Phones: name and description get the whole sheet, with ✕ and ✓. */
+function editTextSheet(el, focus, task, project) {
+  el.innerHTML = head('Edit task', { left: 'cancel', right: 'ok' }) + `<div class="sheet-body">
+    <div class="card">
+      <div class="t-head task p${task.priority}">
+        <span class="check" aria-hidden="true"></span>
+        <textarea class="t-title-input" rows="1" placeholder="Task name" enterkeyhint="next">${esc(task.title)}</textarea>
+      </div>
+      <div class="t-desc-edit"><span class="prop-icon">${I.text}</span>
+        <textarea class="t-desc-input" rows="2" placeholder="Description">${esc(task.description)}</textarea>
+      </div>
+    </div>
+  </div>`;
+  const title = el.querySelector('.t-title-input');
+  const desc = el.querySelector('.t-desc-input');
+  const ok = el.querySelector('[data-s="ok"]');
+  autosize(title); autosize(desc);
+  title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); desc.focus(); } });
+  title.addEventListener('input', () => { ok.disabled = !title.value.trim(); });
+  const target = focus === 'desc' ? desc : title;
+  target.focus();
+  target.setSelectionRange(target.value.length, target.value.length);
+  el.cancelEdit = () => drawTask(el);
+  el.onclick = (e) => {
+    const s = e.target.closest('[data-s]')?.dataset.s;
+    if (s === 'cancel') drawTask(el);
+    if (s === 'ok') {
+      const changes = {
+        title: title.value.replace(/\s+/g, ' ').trim() || task.title,
+        description: desc.value.replace(/\s+$/, ''),
+      };
+      drawTask(el);
+      if (changes.title !== task.title || changes.description !== task.description) write(() => ws.updateTask(project, task.id, changes));
+    }
   };
 }
 

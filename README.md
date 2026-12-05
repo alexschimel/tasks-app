@@ -88,7 +88,9 @@ Clicking a task opens its details. The top line shows where it lives
 the name or description to edit them in place, then Save or Cancel (Enter
 saves, Escape cancels). Sub-tasks sit underneath, with a button to show or
 hide completed ones. Project, date, priority, urgency and labels are in a
-side panel (below the task on phones): click one to change it. Created and
+side panel: click one to change it. On phones the task is one card with
+project, date and priority as rows and the rest as buttons underneath;
+tapping the name or description opens an Edit task sheet. Created and
 modified dates are shown at the bottom.
 
 ## Reordering

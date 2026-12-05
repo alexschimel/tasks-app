@@ -821,3 +821,30 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .sheet.pop .list-item:hover { background: var(--hover); }
 .sheet.pop .cal-grid button { max-height: 34px; max-width: 34px; font-size: 13px; }
 .sheet.pop .cal-grid button:hover:not(.sel) { background: var(--hover); }
+
+/* task details on phones: card with rows and chips, sub-tasks below */
+.prop-hash { font-size: 20px; font-weight: 500; color: var(--muted); line-height: 1; }
+.prop-sub { color: var(--muted); }
+.prop-text.due.today { color: var(--accent); } .prop-text.due.overdue { color: var(--p1); }
+.pill .uic svg { width: 17px; height: 17px; }
+.ph-subs { margin-top: 18px; }
+.ph-subs-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px 6px; }
+.ph-subs-title { font-weight: 700; font-size: 16px; }
+.ph-subs-head .count { color: var(--muted); font-size: 14px; }
+.ph-spacer { flex: 1; }
+.icon-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); flex: none; }
+.icon-btn:active { background: var(--hover); }
+.icon-btn svg { width: 20px; height: 20px; }
+.ph-collapse svg { transition: transform .15s; }
+.ph-subs.collapsed .ph-collapse svg { transform: rotate(-90deg); }
+.ph-subs-list { padding: 0 16px; }
+.ph-subs-list .sub-row:last-child, .ph-subs-list .sub-add:last-child { border-bottom: 0; }
+.ph-subs-list .sub-row.done .title { text-decoration: line-through; color: var(--faint); }
+.ph-subs-list .sub-add { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ph-subs-list .sub-add input { font-size: 16px; }
+.t-head .t-title, .t-head .t-desc { cursor: pointer; }
+.ph-subs-title, .ph-subs-head .mini-btn { white-space: nowrap; }
+.ph-subs-head .mini-btn { margin-left: auto; }
+.ph-subs-head { gap: 4px; padding-right: 0; }
+.ph-subs-head .count { margin-left: 4px; }
+.ph-subs-head .icon-btn { width: 32px; height: 32px; }

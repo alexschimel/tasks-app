@@ -81,6 +81,16 @@ Markdown app. If the same file was changed somewhere else since the app
 last loaded it, the app fetches the latest version and reapplies your change
 on top, so nothing is silently overwritten.
 
+## Task details
+
+Clicking a task opens its details. The top line shows where it lives
+(project / section, or its parent task); click any part to go there. Click
+the name or description to edit them in place, then Save or Cancel (Enter
+saves, Escape cancels). Sub-tasks sit underneath, with a button to show or
+hide completed ones. Project, date, priority, urgency and labels are in a
+side panel (below the task on phones): click one to change it. Created and
+modified dates are shown at the bottom.
+
 ## Reordering
 
 In a project, long-press a task on the phone (or press and drag with a
